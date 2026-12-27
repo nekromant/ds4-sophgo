@@ -1,30 +1,31 @@
 ## ADDED Requirements
 
-### Requirement: Fork lineage points at real upstream
+### Requirement: Fork lineage remains anchored to real upstream
 
-The project SHALL be developed in a GitHub fork whose parent is `antirez/ds4`, so upstream history and licensing (MIT) are inherited directly.
+The project SHALL be developed in the `nekromant/ds4-sophgo` fork, and its working history SHALL include `antirez/ds4` at the pinned commit. The fork's GitHub parent remains `Entrpi/ds4` because GitHub permits only one fork per repository network per account and the existing fork cannot be re-parented; the parent link is therefore not the source of truth for the base.
 
-#### Scenario: Fork parent is verified
+#### Scenario: Upstream history is present in the fork
 
-- **WHEN** the fork is created
-- **THEN** its GitHub parent is `antirez/ds4`
-- **AND** the repository is not forked from `Entrpi/ds4`
+- **WHEN** the fork is prepared
+- **THEN** branch `antirez-main` equals `antirez/ds4` `main` at commit `859d5381b8071de3f6f1fb922bc196d2ab804a39`
+- **AND** `sophgo-tpu` is based on that commit
 
-#### Scenario: Stale mirror is not used as base
+#### Scenario: Stale mirror is not used as the working base
 
-- **WHEN** selecting the base repository
-- **THEN** `Entrpi/ds4` is rejected because it has no commits ahead of upstream
-- **AND** `nekromant/ds4` is not reused because its `main` is far behind upstream and carries CUDA-specific work
+- **WHEN** selecting the base for TPU work
+- **THEN** work branches start from `antirez-main` (the real upstream history), not from `Entrpi/ds4`
+- **AND** the legacy CUDA `main` branch is not used as the base
 
-### Requirement: Branch policy keeps `main` pristine
+### Requirement: Branch policy keeps the upstream mirror pristine
 
-The fork SHALL keep `main` as an unmodified mirror of upstream and SHALL place all project scaffolding and future work on the `sophgo-tpu` branch.
+The fork SHALL keep `antirez-main` as an unmodified mirror of upstream at the pinned commit and SHALL place all project scaffolding and future work on the `sophgo-tpu` branch. The legacy `main` branch SHALL remain untouched and is not the upstream mirror.
 
-#### Scenario: Project commits stay off `main`
+#### Scenario: Project commits stay off the upstream mirror
 
 - **WHEN** scaffolding (`.opencode/`, `openspec/`, `ROADMAP.md`, `.gitignore` change) is committed
 - **THEN** the commit exists only on `sophgo-tpu`
-- **AND** `main` matches upstream at the pinned commit
+- **AND** `antirez-main` matches upstream at the pinned commit
+- **AND** `main` still points at the legacy CUDA commit `49d357ecb1f7`
 
 #### Scenario: Work branch starts from pinned upstream
 

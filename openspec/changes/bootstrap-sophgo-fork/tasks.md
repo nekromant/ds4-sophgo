@@ -11,11 +11,11 @@
 
 ## 3. Initialize the working tree
 
-- [ ] 3.1 `git init` in `/home/necromant/Projects/sophgo`
-- [ ] 3.2 Add `origin` = `git@github.com:nekromant/ds4-sophgo.git` and `upstream` = `https://github.com/antirez/ds4.git`
-- [ ] 3.3 Fetch both remotes and confirm commit `859d5381b8071de3f6f1fb922bc196d2ab804a39` is available
-- [ ] 3.4 Push the pinned upstream commit to `origin` as branch `antirez-main`
-- [ ] 3.5 Check out `sophgo-tpu` from `antirez-main`; confirm upstream ds4 files populate the root without colliding with `.opencode/`, `openspec/`, or `ROADMAP.md`
+- [x] 3.1 `git init` in `/home/necromant/Projects/sophgo`
+- [x] 3.2 Add `origin` = `git@github.com:nekromant/ds4-sophgo.git` and `upstream` = `https://github.com/antirez/ds4.git`
+- [x] 3.3 Fetch both remotes and confirm commit `859d5381b8071de3f6f1fb922bc196d2ab804a39` is available
+- [x] 3.4 Push the pinned upstream commit to `origin` as branch `antirez-main`
+- [x] 3.5 Check out `sophgo-tpu` from `antirez-main`; confirm upstream ds4 files populate the root without colliding with `.opencode/`, `openspec/`, or `ROADMAP.md`
 
 ## 4. Scaffolding commit
 
@@ -26,7 +26,7 @@
 
 ## 5. Publish and verify
 
-- [ ] 5.1 Push `sophgo-tpu` to `origin`
-- [ ] 5.2 Verify `antirez-main` on the fork equals upstream at the pinned commit; note that `main` remains the legacy CUDA branch (documented deviation)
-- [ ] 5.3 Verify `git remote -v`, `git branch -vv`, and that `git ls-files reference` is empty
-- [ ] 5.4 Confirm `~/Projects/dgx/ds4` and `nekromant/ds4` are unmodified
+- [x] 5.1 Push `sophgo-tpu` to `origin`
+- [x] 5.2 Verify `antirez-main` on the fork equals upstream at the pinned commit; note that `main` remains the legacy CUDA branch (documented deviation)
+- [x] 5.3 Verify `git remote -v`, `git branch -vv`, and that `git ls-files reference` is empty
+- [x] 5.4 Confirm `~/Projects/dgx/ds4` is unmodified and the legacy `main`/`batched-serving` refs on the fork are unchanged

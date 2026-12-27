@@ -11,11 +11,11 @@ openspec/            config.yaml only
 ROADMAP.md           ds4 B-lane plan
 ```
 
-The roadmap settles on ds4 as the serving base, but there is no Sophgo fork yet. Fork topology and staleness matter:
+The roadmap settles on ds4 as the serving base. An existing `nekromant/ds4-sophgo` fork already occupies the target name, and GitHub's one-fork-per-network rule prevents creating a fresh fork from `antirez/ds4`. Fork topology and staleness matter:
 
 - `antirez/ds4` — real upstream, MIT, pushed 2026-12-27, head `859d538`.
 - `Entrpi/ds4` — GitHub reports 0 commits ahead / 568 behind `antirez/main`; it is a stale mirror, not a substantive fork.
-- `nekromant/ds4` — fork of `Entrpi`, ~740 commits behind `antirez/main`, one CUDA/llama-swap commit, branded as a CUDA performance fork; its working checkout at `~/Projects/dgx/ds4` is dirty and on `batched-serving`.
+- `nekromant/ds4-sophgo` (formerly `nekromant/ds4`) — fork of `Entrpi`, ~740 commits behind `antirez/main`, one CUDA/llama-swap commit, branded as a CUDA performance fork; its working checkout at `~/Projects/dgx/ds4` is dirty and on `batched-serving`.
 
 All relevant paths share one filesystem (`stat -c %d` = 29), so relocating ~14 GB is a rename, and 112 G is free.
 
@@ -24,7 +24,7 @@ All relevant paths share one filesystem (`stat -c %d` = 29), so relocating ~14 G
 **Goals:**
 
 - One authoritative git working tree for the ds4-sophgo port at the workspace root.
-- A fork whose parent is the real upstream (`antirez/ds4`), with pristine `main` and an isolated `sophgo-tpu` work branch.
+- A fork whose working history is anchored to the real upstream (`antirez/ds4`), with a pristine `antirez-main` and an isolated `sophgo-tpu` work branch.
 - Reference material kept locally and invisible to git via `reference/`.
 - Reproducible base: the `sophgo-tpu` branch starts from a recorded upstream SHA.
 - Roadmap layout text matches the new root layout.
@@ -32,25 +32,25 @@ All relevant paths share one filesystem (`stat -c %d` = 29), so relocating ~14 G
 **Non-Goals:**
 
 - No engine adapter, bmodel, compiler, or build-system work.
-- No changes to `nekromant/ds4`, `batched-serving`, or `~/Projects/dgx/ds4`.
+- No changes to the legacy `main`/`batched-serving` refs or `~/Projects/dgx/ds4`.
 - No git submodules for reference trees (they stay plain local directories).
 - No attempt to sync or resurrect the Entrpi mirror.
 
 ## Decisions
 
-### D1: Fresh `nekromant/ds4-sophgo` fork from `antirez/ds4`
+### D1: Reuse the existing `nekromant/ds4-sophgo` fork and anchor it to `antirez/ds4`
 
-Create a new repository named `ds4-sophgo`, forked from `antirez/ds4`.
+GitHub allows only one fork per repository network per account. `nekromant/ds4-sophgo` already exists in the `antirez/ds4` network with parent `Entrpi/ds4`, so a fresh fork from `antirez/ds4` cannot be created without deleting or detaching the existing repository. Keep the existing fork and import the real upstream history as `antirez-main`.
 
-- **Why not reuse `nekromant/ds4`:** it is a CUDA-perf repo with a stale `main` (~740 behind) and one unrelated commit. Sharing it would conflate two long-lived directions and force the TPU work onto a diverged history.
-- **Why not fork `Entrpi/ds4`:** it has no unique commits and lags upstream; forking it only inherits staleness.
-- **Cost:** one additional repo; trivial.
+- **Why not delete/recreate:** preserves the legacy CUDA `main`/`batched-serving` refs and avoids destructive history loss.
+- **Why not fork `Entrpi/ds4`:** no change; the work base is the pinned `antirez/ds4` commit imported as `antirez-main`, not the Entrpi mirror.
+- **Consequence:** the GitHub parent link stays `Entrpi/ds4`; fork lineage is documented by the `antirez-main` branch and pinned SHA rather than the parent metadata.
 
-### D2: `main` stays pristine; work lives on `sophgo-tpu`
+### D2: `antirez-main` mirrors upstream; work lives on `sophgo-tpu`
 
-Branch `sophgo-tpu` from the pinned upstream `main` commit `859d5381b8071de3f6f1fb922bc196d2ab804a39`. Do not put project scaffolding on `main`. This keeps `main` a clean mirror for future upstream rebases and lets the fork be re-synced without conflicts.
+Push the pinned upstream `main` commit `859d5381b8071de3f6f1fb922bc196d2ab804a39` to the fork as `antirez-main`, then branch `sophgo-tpu` from it. Do not put project scaffolding on `antirez-main` or on the legacy `main`. Keeping `antirez-main` pristine allows future upstream rebases; the legacy `main` remains at `49d357ecb1f7` and is not the base for TPU work.
 
-Alternative considered: scaffold directly on `main` — rejected because the project would immediately diverge from upstream on its default branch.
+Alternative considered: scaffold directly on `main` — rejected because the project would immediately diverge from upstream and overwrite the legacy CUDA branch.
 
 ### D3: Root-directory layout, `reference/` ignored
 
@@ -77,15 +77,16 @@ Alternative considered: clone into a temp dir and merge `.git` — more steps an
 - **Upstream moves daily** → pin commit `859d538` in `ROADMAP.md`/design and note it as the reference-oracle base; later rebases are deliberate.
 - **Checkout onto non-empty tree** → upstream tracks no `ROADMAP.md`, `.opencode/`, or `openspec/` (verified against `antirez` and `Entrpi` top-level trees), so no collision with retained files.
 - **Accidentally cloning the dirty `~/Projects/dgx/ds4`** → bootstrap fetches from GitHub only; that checkout is untouched.
-- **Fork identity drift** → `main` must not receive project commits; all scaffolding goes to `sophgo-tpu`.
-- **Losing the 1 commit on `nekromant/ds4/main`** → it stays in the old repo; `ds4-sophgo` is a new repo and does not rewrite existing history.
+- **Fork identity drift** → `antirez-main` and the legacy `main` must not receive project commits; all scaffolding goes to `sophgo-tpu`.
+- **GitHub one-fork-per-network** → the existing `ds4-sophgo` fork (parent `Entrpi/ds4`) is reused; upstream lineage is carried by `antirez-main` instead of the parent link.
+- **Legacy CUDA history** → `main` and `batched-serving` remain at their original commits; the new work does not rewrite or delete them.
 
 ## Migration Plan
 
-1. Create fork `nekromant/ds4-sophgo` from `antirez/ds4` (default branch `main`).
+1. Reuse the existing `nekromant/ds4-sophgo` fork (GitHub blocks a second fork in the same network).
 2. Move `LLM-TPU`, `onnx`, `sophon-demo` into `reference/` (same-FS rename).
 3. `git init`; add `origin` and `upstream`; fetch.
-4. `git checkout -b sophgo-tpu 859d5381b8071de3f6f1fb922bc196d2ab804a39`.
+4. Push the pinned upstream commit to `origin` as `antirez-main`; `git checkout -b sophgo-tpu antirez-main`.
 5. Append `/reference/` to `.gitignore`.
 6. Add `.opencode/`, `openspec/`, `ROADMAP.md`; commit on `sophgo-tpu`.
 7. Push `sophgo-tpu`.
