@@ -288,6 +288,48 @@ def _resolve_local(
     raise SourceResolutionError(f"directory has no config.json and no GGUF file: {source}")
 
 
+def ensure_conversion_files(
+    resolved: ResolvedSource,
+    *,
+    snapshot_download: Callable[..., str] | None = None,
+) -> ResolvedSource:
+    """Fetch the weight shards for an HF repo after the compiler probe passed.
+
+    ``create_plan`` deliberately resolves metadata only.  Conversion calls this
+    helper after the Python 3.10/``tpu_mlir`` probe so a missing compiler never
+    triggers a multi-gigabyte download.
+    """
+
+    if resolved.kind != "hf_repo":
+        return resolved
+    downloader = snapshot_download or _load_snapshot_download()
+    try:
+        snapshot = downloader(
+            repo_id=resolved.id,
+            revision=resolved.revision,
+            allow_patterns=list(CONVERSION_ALLOW_PATTERNS),
+        )
+    except Exception as exc:
+        raise SourceResolutionError(
+            f"failed to fetch conversion files for {resolved.id!r} at "
+            f"{resolved.revision or 'main'}: {exc}"
+        ) from exc
+    root = Path(snapshot)
+    config_path = root / "config.json"
+    return ResolvedSource(
+        kind=resolved.kind,
+        id=resolved.id,
+        root=root,
+        revision=resolved.revision,
+        resolved_revision=resolved.resolved_revision,
+        config_path=config_path if config_path.is_file() else resolved.config_path,
+        gguf_path=resolved.gguf_path,
+        files={},
+        gguf_sha256=None,
+        allow_patterns=CONVERSION_ALLOW_PATTERNS,
+    )
+
+
 def _resolve_hf_repo(
     source: str,
     *,

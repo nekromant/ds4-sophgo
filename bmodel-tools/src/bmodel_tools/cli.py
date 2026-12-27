@@ -1,7 +1,7 @@
 """Command-line interface with exactly three modes.
 
 ``--info`` and ``--download`` are host-only and compiler-free.  A bare source
-(or ``--convert``) dispatches to the M0 conversion boundary.
+(or ``--convert``) dispatches to the real per-layer conversion pipeline.
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bmodel-tools",
         description=(
-            "Resolve, inspect, download, and plan Sophgo TPU bmodels. "
-            "M0 inspects and plans; compiler integration lands in M1."
+            "Resolve, inspect, download, and compile Sophgo TPU bmodels. "
+            "Conversion needs Python 3.10 and tpu_mlir==1.31."
         ),
     )
     modes = parser.add_mutually_exclusive_group()
@@ -37,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument(
         "--convert",
         action="store_true",
-        help="resolve the plan and enter the M1 compiler boundary (default mode)",
+        help="compile the bmodel and compare it with the reference (default mode)",
     )
 
     parser.add_argument(
@@ -91,6 +91,42 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="disable resume of completed per-net intermediates (default: resume on)",
     )
+
+    convert_options = parser.add_argument_group("conversion options")
+    convert_options.add_argument(
+        "--reference",
+        metavar="BMODEL",
+        help=(
+            "reference bmodel for the structural comparison; also via "
+            "BMODEL_TOOLS_REFERENCE_BMODEL"
+        ),
+    )
+    convert_options.add_argument(
+        "--require-numeric",
+        action="store_true",
+        help="fail when the optional numeric smoke check is skipped (opt-in hard gate)",
+    )
+    convert_options.add_argument(
+        "--validate-nets",
+        action="store_true",
+        help="validate tiny embedding_cache/lm_head nets only; full-context blocks stay off",
+    )
+    convert_options.add_argument(
+        "--keep-intermediates",
+        action="store_true",
+        help="keep MLIR/weights/per-net logs after a successful conversion",
+    )
+    convert_options.add_argument(
+        "--numeric-backend",
+        choices=("auto", "bmrt", "sim", "none"),
+        default="auto",
+        help="existing numeric smoke backend; never a home-grown session (default: auto)",
+    )
+    convert_options.add_argument(
+        "--ds4",
+        metavar="PATH",
+        help="ds4 binary for the compact-GGUF inspect check; also via BMODEL_TOOLS_DS4",
+    )
     return parser
 
 
@@ -117,6 +153,12 @@ def _selected_mode(args: argparse.Namespace) -> str:
 
 
 def _policy_kwargs(args: argparse.Namespace) -> dict[str, object]:
+    if args.no_validation:
+        validation: bool | None = False
+    elif getattr(args, "validate_nets", False):
+        validation = True
+    else:
+        validation = None
     return {
         "chip": args.chip,
         "quant": args.quant,
@@ -124,9 +166,31 @@ def _policy_kwargs(args: argparse.Namespace) -> dict[str, object]:
         "chunk": args.chunk,
         "workers": args.workers,
         "output_dir": args.output_dir,
-        "validation": False if args.no_validation else None,
+        "validation": validation,
         "resume": False if args.no_resume else None,
     }
+
+
+def _reject_convert_only_options(args: argparse.Namespace, mode: str) -> None:
+    if mode == "convert":
+        return
+    rejected = []
+    if getattr(args, "reference", None) is not None:
+        rejected.append("--reference")
+    if getattr(args, "require_numeric", False):
+        rejected.append("--require-numeric")
+    if getattr(args, "validate_nets", False):
+        rejected.append("--validate-nets")
+    if getattr(args, "keep_intermediates", False):
+        rejected.append("--keep-intermediates")
+    if getattr(args, "ds4", None) is not None:
+        rejected.append("--ds4")
+    if getattr(args, "numeric_backend", "auto") != "auto":
+        rejected.append("--numeric-backend")
+    if rejected:
+        raise UsageError(
+            f"{', '.join(rejected)} only applies to conversion; remove it for --{mode}"
+        )
 
 
 def _summary(
@@ -204,8 +268,28 @@ def _run_convert(args: argparse.Namespace) -> int:
         revision=args.revision,
         **_policy_kwargs(args),
     )
-    convert.run_convert(plan)
-    return 0  # pragma: no cover - run_convert always raises in M0
+    options = convert.ConversionOptions(
+        reference=args.reference,
+        require_numeric=args.require_numeric,
+        validate_nets=args.validate_nets,
+        keep_intermediates=args.keep_intermediates,
+        numeric_backend=args.numeric_backend,
+        ds4=args.ds4,
+    )
+    result = convert.run_convert(plan, options=options)
+    print("")
+    print("Conversion complete:")
+    print(f"  bmodel: {result.bmodel} ({result.bmodel_size} bytes)")
+    print(f"  tokenizer: {result.tokenizer_gguf}")
+    print(f"  manifest: {result.manifest_path}")
+    print(f"  comparison: {result.comparison_path}")
+    structural = result.comparison.get("structural", {}).get("status")
+    numeric = result.comparison.get("numeric", {}).get("status")
+    print(f"  structural: {structural}; numeric: {numeric}")
+    if result.ds4_inspect is not None:
+        accepted = "accepted" if result.ds4_inspect.get("accepted") else "rejected"
+        print(f"  ds4 inspect: {accepted} ({result.ds4_inspect.get('log')})")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -215,6 +299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         _reject_plan_input(args.source)
         mode = _selected_mode(args)
+        _reject_convert_only_options(args, mode)
         if mode == "info":
             return _run_info(args)
         if mode == "download":

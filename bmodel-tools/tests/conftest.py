@@ -58,9 +58,57 @@ def write_hf_config(
     return directory
 
 
+def write_hf_tokenizer(directory: Path, *, vocab_size: int = 100) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    vocab = {f"<tok_{index}>": index for index in range(vocab_size - 4)}
+    vocab["<|endoftext|>"] = vocab_size - 4
+    vocab["<|im_start|>"] = vocab_size - 3
+    vocab["<|im_end|>"] = vocab_size - 2
+    vocab["<|pad|>"] = vocab_size - 1
+    tokenizer_json = {
+        "model": {
+            "type": "BPE",
+            "vocab": vocab,
+            "merges": ["a b", "c d", "e f"],
+        },
+        "added_tokens": [
+            {"id": vocab_size - 3, "content": "<|im_start|>", "special": True},
+            {"id": vocab_size - 2, "content": "<|im_end|>", "special": True},
+            {"id": vocab_size - 1, "content": "<|pad|>", "special": True},
+        ],
+    }
+    (directory / "tokenizer.json").write_text(json.dumps(tokenizer_json), encoding="utf-8")
+    tokenizer_config = {
+        "chat_template": "{% for m in messages %}{{ m.content }}{% endfor %}",
+        "added_tokens_decoder": {
+            str(vocab_size - 3): {"content": "<|im_start|>", "special": True},
+            str(vocab_size - 2): {"content": "<|im_end|>", "special": True},
+            str(vocab_size - 1): {"content": "<|pad|>", "special": True},
+        },
+        "eos_token": "<|im_end|>",
+        "pad_token": "<|endoftext|>",
+    }
+    (directory / "tokenizer_config.json").write_text(
+        json.dumps(tokenizer_config), encoding="utf-8"
+    )
+    (directory / "special_tokens_map.json").write_text(
+        json.dumps(
+            {
+                "eos_token": "<|im_end|>",
+                "pad_token": "<|endoftext|>",
+            }
+        ),
+        encoding="utf-8",
+    )
+    return directory
+
+
 @pytest.fixture
 def hf_dir(tmp_path: Path) -> Path:
-    return write_hf_config(tmp_path / "tiny-hf")
+    return write_hf_tokenizer(
+        write_hf_config(tmp_path / "tiny-hf"),
+        vocab_size=100,
+    )
 
 
 @pytest.fixture(scope="session")

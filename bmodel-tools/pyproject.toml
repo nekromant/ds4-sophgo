@@ -21,6 +21,7 @@ dependencies = []
 
 [project.scripts]
 bmodel-tools = "bmodel_tools.cli:main"
+bmodel-compare = "bmodel_tools.compare_cli:main"
 
 [project.optional-dependencies]
 dev = [
@@ -40,6 +41,9 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
+markers = [
+  "integration: needs a Python 3.10 tpu_mlir environment, the source model, and the reference bmodel",
+]
 
 [tool.ruff]
 line-length = 100

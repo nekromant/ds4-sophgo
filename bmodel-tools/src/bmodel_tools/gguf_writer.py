@@ -8,14 +8,17 @@ zero-element entries.
 
 from __future__ import annotations
 
+import json
 import math
+import shutil
 import struct
-from collections.abc import Iterable, Sequence
+import warnings
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from .errors import GGUFFormatError, NotImplementedInM0
+from .errors import GGUFFormatError, TokenizerSynthesisError
 
 GGUF_MAGIC = 0x46554747
 GGUF_VERSION = 3
@@ -455,19 +458,352 @@ def write_compact_gguf(
     return write_gguf(destination, document.kv, tensors=tensors)
 
 
+TOKEN_TYPE_NORMAL = 1
+TOKEN_TYPE_UNKNOWN = 2
+TOKEN_TYPE_CONTROL = 3
+TOKEN_TYPE_USER_DEFINED = 4
+TOKEN_TYPE_UNUSED = 5
+TOKEN_TYPE_BYTE = 6
+
+TOKENIZER_CONFIG_FILES: tuple[str, ...] = (
+    "config.json",
+    "generation_config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "tokenizer.model",
+    "vocab.json",
+    "merges.txt",
+    "chat_template.jinja",
+    "chat_template.json",
+)
+
+
+@dataclass(frozen=True)
+class TokenizerSynthesisResult:
+    path: Path
+    vocab_size: int
+    merges: int
+    token_types: tuple[int, ...]
+    special_ids: dict[str, int | None]
+    chat_template_present: bool
+    warnings: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "vocab_size": self.vocab_size,
+            "merges": self.merges,
+            "token_types": list(self.token_types),
+            "special_ids": dict(self.special_ids),
+            "chat_template_present": self.chat_template_present,
+            "warnings": list(self.warnings),
+        }
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TokenizerSynthesisError(f"cannot parse {path}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise TokenizerSynthesisError(f"{path} must contain a JSON object")
+    return value
+
+
+def _token_id_from_value(value: Any, vocab: Mapping[str, int]) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        if value in vocab:
+            return vocab[value]
+        return None
+    if isinstance(value, dict):
+        for key in ("id", "content", "token"):
+            if key in value:
+                resolved = _token_id_from_value(value[key], vocab)
+                if resolved is not None:
+                    return resolved
+    return None
+
+
+def _normalize_merges(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    merges: list[str] = []
+    for item in raw:
+        if isinstance(item, str):
+            merges.append(item)
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            merges.append(f"{item[0]} {item[1]}")
+        else:
+            raise TokenizerSynthesisError(f"unsupported tokenizer merge entry {item!r}")
+    return merges
+
+
+def _choose_chat_template(raw: Any) -> str | None:
+    if isinstance(raw, str) and raw.strip():
+        return raw
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict) and isinstance(entry.get("template"), str):
+                if entry.get("name") in (None, "default", "tool_use"):
+                    return entry["template"]
+        for entry in raw:
+            if isinstance(entry, dict) and isinstance(entry.get("template"), str):
+                return entry["template"]
+    if isinstance(raw, dict) and isinstance(raw.get("default"), str):
+        return raw["default"]
+    return None
+
+
+def _fallback_hf_tokenizer(source_directory: Path) -> dict[str, Any]:
+    try:
+        from transformers import AutoTokenizer  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise TokenizerSynthesisError(
+            "tokenizer.json is missing and transformers.AutoTokenizer is not "
+            "installed for the fallback path"
+        ) from exc
+    tokenizer = AutoTokenizer.from_pretrained(
+        str(source_directory),
+        local_files_only=True,
+        trust_remote_code=False,
+    )
+    vocab = dict(tokenizer.get_vocab())
+    backend = getattr(tokenizer, "backend_tokenizer", None)
+    merges: list[str] = []
+    if backend is not None:
+        model = getattr(backend, "model", None)
+        merges = _normalize_merges(getattr(model, "merges", []) or [])
+    added: dict[int, Any] = {}
+    decoder = getattr(tokenizer, "added_tokens_decoder", {}) or {}
+    for token_id, token in decoder.items():
+        added[int(token_id)] = {
+            "content": getattr(token, "content", str(token)),
+            "special": bool(getattr(token, "special", False)),
+        }
+    return {
+        "vocab": vocab,
+        "merges": merges,
+        "added": added,
+        "chat_template": getattr(tokenizer, "chat_template", None),
+    }
+
+
+def _gather_hf_tokenizer(source_directory: Path) -> dict[str, Any]:
+    tokenizer_json = _read_json(source_directory / "tokenizer.json")
+    tokenizer_config = _read_json(source_directory / "tokenizer_config.json") or {}
+    special_map = _read_json(source_directory / "special_tokens_map.json") or {}
+
+    if tokenizer_json is None:
+        fallback = _fallback_hf_tokenizer(source_directory)
+        fallback["chat_template"] = fallback.get("chat_template") or tokenizer_config.get(
+            "chat_template"
+        )
+        fallback["special_map"] = special_map
+        return fallback
+
+    model = tokenizer_json.get("model")
+    if not isinstance(model, dict):
+        raise TokenizerSynthesisError("tokenizer.json has no model object")
+    vocab = model.get("vocab")
+    if not isinstance(vocab, dict):
+        raise TokenizerSynthesisError("tokenizer.json model.vocab must be an object")
+    merges = _normalize_merges(model.get("merges"))
+
+    added: dict[int, Any] = {}
+    for entry in tokenizer_json.get("added_tokens", []) or []:
+        if not isinstance(entry, dict) or "id" not in entry:
+            continue
+        added[int(entry["id"])] = {
+            "content": str(entry.get("content", "")),
+            "special": bool(entry.get("special", False)),
+        }
+    decoder = tokenizer_config.get("added_tokens_decoder")
+    if isinstance(decoder, dict):
+        for raw_id, entry in decoder.items():
+            if not isinstance(entry, dict):
+                continue
+            added[int(raw_id)] = {
+                "content": str(entry.get("content", "")),
+                "special": bool(entry.get("special", False)),
+            }
+
+    return {
+        "vocab": vocab,
+        "merges": merges,
+        "added": added,
+        "chat_template": tokenizer_config.get("chat_template"),
+        "special_map": special_map,
+        "tokenizer_config": tokenizer_config,
+    }
+
+
 def synthesize_hf_tokenizer_gguf(
     source_directory: Path | str,
     destination: Path | str,
     *,
     model_info: Any = None,
-) -> None:
-    """M0 stub for HF tokenizer synthesis; intentionally writes nothing."""
+    context_length: int | None = None,
+    tensor_mode: str = "omit",
+) -> TokenizerSynthesisResult:
+    """Write a compact metadata-only GGUF from HF tokenizer files.
 
-    del source_directory, destination, model_info
-    raise NotImplementedInM0(
-        "HF tokenizer GGUF synthesis lands in M1; M0 supports compact copies from "
-        "GGUF sources only and did not write an artifact"
+    The writer never copies tensor payloads.  ``tensor_mode='omit'`` writes
+    ``n_tensors = 0``; ``'zero'`` is kept for compatibility tests but also has no
+    tensors because a tokenizer-only document has none to begin with.
+    """
+
+    if model_info is None:
+        raise TokenizerSynthesisError("model_info is required for HF tokenizer synthesis")
+    if tensor_mode not in {"omit", "zero"}:
+        raise TokenizerSynthesisError(
+            f"unsupported tensor mode {tensor_mode!r}; expected 'omit' or 'zero'"
+        )
+    source_directory = Path(source_directory)
+    destination = Path(destination)
+    vocab_size = int(model_info.vocab_size)
+    if vocab_size <= 0:
+        raise TokenizerSynthesisError(f"model vocab_size must be positive, got {vocab_size}")
+
+    gathered = _gather_hf_tokenizer(source_directory)
+    vocab: dict[str, int] = {str(key): int(value) for key, value in gathered["vocab"].items()}
+    merges: list[str] = list(gathered["merges"])
+    added: dict[int, Any] = dict(gathered.get("added", {}))
+    special_map = dict(gathered.get("special_map") or {})
+
+    tokens: list[str] = [f"<|unused_{token_id}|>" for token_id in range(vocab_size)]
+    token_types: list[int] = [TOKEN_TYPE_UNUSED] * vocab_size
+
+    # Base vocabulary first, then added/special tokens overwrite their ids.
+    for token, raw_id in vocab.items():
+        token_id = int(raw_id)
+        if token_id < 0 or token_id >= vocab_size:
+            raise TokenizerSynthesisError(
+                f"tokenizer.json maps token {token!r} to id {token_id}, which is "
+                f">= vocab_size {vocab_size}"
+            )
+        tokens[token_id] = token
+        token_types[token_id] = TOKEN_TYPE_NORMAL
+
+    for token_id, entry in added.items():
+        if token_id < 0 or token_id >= vocab_size:
+            raise TokenizerSynthesisError(
+                "tokenizer_config.json maps an added token to id "
+                f"{token_id}, which is >= vocab_size {vocab_size}"
+            )
+        tokens[token_id] = str(entry.get("content", "")) or tokens[token_id]
+        token_types[token_id] = (
+            TOKEN_TYPE_CONTROL if entry.get("special") else TOKEN_TYPE_USER_DEFINED
+        )
+
+    # Special-token strings may live in the base vocab or in added_tokens.
+    token_to_id = dict(vocab)
+    for token_id, entry in added.items():
+        token_to_id[str(entry.get("content", ""))] = token_id
+    special_ids: dict[str, int | None] = {}
+    for name in ("bos", "eos", "unk", "pad"):
+        special_ids[name] = _token_id_from_value(
+            special_map.get(f"{name}_token"), token_to_id
+        )
+    # tokenizer_config may name special tokens instead of the map.
+    tokenizer_config = gathered.get("tokenizer_config") or {}
+    for name in ("bos", "eos", "unk", "pad"):
+        if special_ids.get(name) is None:
+            special_ids[name] = _token_id_from_value(
+                tokenizer_config.get(f"{name}_token"), token_to_id
+            )
+    for name in ("unk", "pad"):
+        token_id = special_ids.get(name)
+        if token_id is not None and 0 <= token_id < vocab_size:
+            token_types[token_id] = TOKEN_TYPE_UNKNOWN if name == "unk" else TOKEN_TYPE_CONTROL
+    if special_ids.get("bos") is None:
+        # Qwen2 has no explicit BOS; <|endoftext|> (pad_token) is the
+        # conventional beginning token, with eos as the last resort.
+        special_ids["bos"] = special_ids.get("pad") or special_ids.get("eos")
+
+    chat_template_raw = gathered.get("chat_template")
+    chat_template = _choose_chat_template(chat_template_raw)
+    warning_messages: list[str] = []
+    if chat_template is None:
+        warning_messages.append(
+            "tokenizer configuration has no chat template; tokenizer.chat_template "
+            "was omitted rather than invented"
+        )
+        warnings.warn(warning_messages[-1], UserWarning, stacklevel=2)
+
+    resolved_context = int(context_length or model_info.max_position_embeddings)
+    name = str(getattr(model_info, "name", None) or source_directory.name)
+    records: list[GGUFKeyValue] = [
+        string("general.architecture", "qwen2"),
+        string("general.name", name),
+        uint32("qwen2.block_count", int(model_info.n_layers)),
+        uint32("qwen2.embedding_length", int(model_info.hidden_size)),
+        uint32("qwen2.attention.head_count", int(model_info.n_heads)),
+        uint32("qwen2.attention.head_count_kv", int(model_info.n_kv_heads)),
+        uint32("qwen2.attention.key_length", int(model_info.head_dim)),
+        uint32("qwen2.feed_forward_length", int(model_info.intermediate_size)),
+        uint32("qwen2.context_length", resolved_context),
+        uint32("qwen2.vocab_size", vocab_size),
+        float32("qwen2.rope.freq_base", float(model_info.rope_theta)),
+        float32("qwen2.rms_norm_eps", float(getattr(model_info, "rms_norm_eps", 1e-6))),
+        string("tokenizer.ggml.model", "gpt2"),
+        string("tokenizer.ggml.pre", "qwen2"),
+        string_array("tokenizer.ggml.tokens", tokens),
+        int32_array("tokenizer.ggml.token_type", token_types),
+        string_array("tokenizer.ggml.merges", merges),
+        int32("tokenizer.ggml.bos_token_id", int(special_ids.get("bos") or 0)),
+        int32("tokenizer.ggml.eos_token_id", int(special_ids.get("eos") or 0)),
+        int32("tokenizer.ggml.unknown_token_id", int(special_ids.get("unk") or 0)),
+        int32("tokenizer.ggml.padding_token_id", int(special_ids.get("pad") or 0)),
+        bool_value("tokenizer.ggml.add_bos_token", False),
+        bool_value("tokenizer.ggml.add_space_prefix", False),
+    ]
+    if chat_template is not None:
+        records.append(string("tokenizer.chat_template", chat_template))
+
+    # A tokenizer-only document has no tensors in either mode.  Never emit a
+    # real-shape entry without a payload.
+    write_gguf(destination, records, tensors=())
+    return TokenizerSynthesisResult(
+        path=destination,
+        vocab_size=vocab_size,
+        merges=len(merges),
+        token_types=tuple(token_types),
+        special_ids=special_ids,
+        chat_template_present=chat_template is not None,
+        warnings=tuple(warning_messages),
     )
+
+
+def copy_hf_config(source_directory: Path | str, config_directory: Path | str) -> list[Path]:
+    """Copy metadata/tokenizer files into the output ``config/`` directory."""
+
+    source_directory = Path(source_directory)
+    config_directory = Path(config_directory)
+    config_directory.mkdir(parents=True, exist_ok=True)
+    copied: list[Path] = []
+    names: set[str] = set(TOKENIZER_CONFIG_FILES)
+    try:
+        names.update(path.name for path in source_directory.glob("tokenizer*") if path.is_file())
+    except OSError as exc:
+        raise TokenizerSynthesisError(f"cannot scan {source_directory}: {exc}") from exc
+    for name in sorted(names):
+        source = source_directory / name
+        if not source.is_file():
+            continue
+        destination = config_directory / name
+        try:
+            shutil.copy2(source, destination)
+        except OSError as exc:
+            raise TokenizerSynthesisError(f"cannot copy {source} to {destination}: {exc}") from exc
+        copied.append(destination)
+    return copied
 
 
 # Small constructors keep fixtures and callers explicit about GGUF value types.

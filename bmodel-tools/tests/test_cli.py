@@ -124,3 +124,86 @@ def test_download_local_hf_is_network_free(
     assert "config.json: sha256:" in captured.out
     assert "tpu_mlir" not in sys.modules
     assert not (hf_dir.parent / "out").exists()
+
+
+def test_convert_only_options_parse() -> None:
+    parser = cli.build_parser()
+    args = parser.parse_args(
+        [
+            "--convert",
+            "source",
+            "--reference",
+            "ref.bmodel",
+            "--require-numeric",
+            "--validate-nets",
+            "--keep-intermediates",
+            "--numeric-backend",
+            "sim",
+            "--ds4",
+            "/opt/ds4",
+        ]
+    )
+    assert args.reference == "ref.bmodel"
+    assert args.require_numeric is True
+    assert args.validate_nets is True
+    assert args.keep_intermediates is True
+    assert args.numeric_backend == "sim"
+    assert args.ds4 == "/opt/ds4"
+
+
+def test_convert_only_options_are_rejected_in_info_and_download(
+    hf_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code = cli.main(["--info", str(hf_dir), "--reference", "ref.bmodel"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "--reference only applies to conversion" in captured.err
+
+    code = cli.main(["--download", str(hf_dir), "--require-numeric"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "--require-numeric only applies to conversion" in captured.err
+
+
+def test_info_and_download_do_not_import_compiler_subpackage(
+    hf_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for name in list(sys.modules):
+        if name == "bmodel_tools.compiler" or name.startswith("bmodel_tools.compiler."):
+            monkeypatch.delitem(sys.modules, name, raising=False)
+    assert cli.main(["--info", str(hf_dir)]) == 0
+    assert "bmodel_tools.compiler" not in sys.modules
+    assert cli.main(["--download", str(hf_dir)]) == 0
+    assert "bmodel_tools.compiler" not in sys.modules
+    capsys.readouterr()
+
+
+def test_bmodel_compare_is_a_separate_helper_not_a_fourth_mode() -> None:
+    from bmodel_tools.compare_cli import build_parser
+
+    compare_parser = build_parser()
+    args = compare_parser.parse_args(["--target", "model.bmodel", "--reference", "ref.bmodel"])
+    assert args.target == "model.bmodel"
+    assert args.reference == "ref.bmodel"
+
+    tools_parser = cli.build_parser()
+    with pytest.raises(SystemExit) as exc:
+        tools_parser.parse_args(["--target", "model.bmodel", "source"])
+    assert exc.value.code == 2
+
+
+def test_bmodel_compare_requires_a_reference(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from bmodel_tools import compare_cli
+
+    target = tmp_path / "model.bmodel"
+    target.write_bytes(b"target")
+    code = compare_cli.main(["--target", str(target)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "reference bmodel is required" in captured.err

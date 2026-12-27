@@ -204,10 +204,90 @@ def test_writer_can_be_overridden_for_synthetic_manifests(tmp_path: Path) -> Non
 
 def test_writer_succeeds_when_artifacts_exist(tmp_path: Path) -> None:
     valid = _manifest(tmp_path)
+    destination = tmp_path / "out" / "manifest.json"
     for key in ("bmodel", "tokenizer_gguf"):
-        path = Path(valid["artifacts"][key])
+        path = destination.parent / valid["artifacts"][key]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"synthetic")
-    destination = tmp_path / "out" / "manifest.json"
     manifest.write_manifest(valid, destination)
     assert destination.is_file()
+
+
+def test_artifact_and_policy_paths_are_portable(tmp_path: Path) -> None:
+    valid = _manifest(tmp_path)
+    artifact_paths = [
+        value for value in valid["artifacts"].values() if value is not None
+    ]
+    assert artifact_paths
+    for value in artifact_paths:
+        assert not Path(value).is_absolute(), value
+        assert "/workspace" not in value
+    assert not Path(valid["policy"]["output_dir"]).is_absolute()
+    assert "/workspace" not in valid["policy"]["output_dir"]
+    assert valid["policy"]["output_dir"] == "tiny"
+
+
+def test_weight_shards_provenance_is_validated(tmp_path: Path) -> None:
+    valid = _manifest(tmp_path)
+    valid["source"]["weight_shards"] = [
+        {"name": "model-00001-of-00002.safetensors", "bytes": 10, "sha256": "sha256:" + "e" * 64}
+    ]
+    manifest.validate_manifest(valid)
+    valid["source"]["weight_shards"][0]["bytes"] = 0
+    with pytest.raises(ManifestError, match="positive"):
+        manifest.validate_manifest(valid)
+
+
+def test_compile_and_comparison_sections_are_validated(tmp_path: Path) -> None:
+    valid = _manifest(tmp_path)
+    valid["compile"] = {
+        "python": "3.10",
+        "tpu_mlir": "1.31",
+        "binaries": {
+            "model_deploy.py": "/opt/model_deploy.py",
+            "model_tool": "/opt/model_tool",
+            "tpuc-opt": "/opt/tpuc-opt",
+        },
+        "workers": 1,
+        "dynamic": False,
+        "disable_layer_group": False,
+        "addr_mode": {"common": "basic", "cache": "io_alone", "head": "basic"},
+        "flags": ["--high_precision"],
+        "per_net_bmodel_bytes": {"embedding": 10},
+        "combined_bmodel_bytes": 20,
+        "started_at": "2025-01-01T00:00:00+00:00",
+        "finished_at": "2025-01-01T00:01:00+00:00",
+    }
+    valid["comparison"] = {
+        "status": "pass",
+        "structural": "pass",
+        "numeric_smoke": "skipped",
+        "reference": "/tmp/ref.bmodel",
+        "report_path": str(tmp_path / "comparison.json"),
+    }
+    valid["nets"][0]["bmodel_sha256"] = "sha256:" + "f" * 64
+    valid["nets"][0]["bmodel_bytes"] = 10
+    manifest.validate_manifest(valid)
+
+    bad = copy.deepcopy(valid)
+    bad["comparison"]["structural"] = "maybe"
+    with pytest.raises(ManifestError, match="comparison.structural"):
+        manifest.validate_manifest(bad)
+
+    bad = copy.deepcopy(valid)
+    bad["compile"]["addr_mode"].pop("cache")
+    with pytest.raises(ManifestError, match="addr_mode.cache"):
+        manifest.validate_manifest(bad)
+
+    bad = copy.deepcopy(valid)
+    bad["nets"][0]["bmodel_sha256"] = "not-a-digest"
+    with pytest.raises(ManifestError, match="bmodel_sha256"):
+        manifest.validate_manifest(bad)
+
+
+def test_v1_remains_valid_without_optional_sections(tmp_path: Path) -> None:
+    valid = _manifest(tmp_path)
+    assert "weight_shards" not in valid["source"]
+    assert "compile" not in valid
+    assert "comparison" not in valid
+    manifest.validate_manifest(valid)

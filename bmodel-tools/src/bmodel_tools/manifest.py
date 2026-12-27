@@ -7,7 +7,9 @@ as CLI input.
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -136,11 +138,43 @@ def _validate_hash(value: Any, name: str) -> None:
         raise ManifestError(f"manifest field {name!r} must be a sha256:<hex> digest")
 
 
+def portable_output_dir(output_dir: str) -> str:
+    """Return a manifest-safe output directory.
+
+    A relative user-supplied directory is preserved as given.  An absolute
+    directory is reduced to its basename (or ``"."``) so the manifest never
+    embeds a container-absolute build path.
+    """
+
+    value = str(output_dir).strip()
+    if not value:
+        return "."
+    path = Path(value)
+    if not path.is_absolute():
+        return value
+    return path.name or "."
+
+
+def _portable_artifact(value: str, artifact_dir: str, *, is_dir: bool = False) -> str:
+    path = Path(value)
+    base = Path(artifact_dir)
+    try:
+        relative = path.relative_to(base)
+    except (TypeError, ValueError):
+        relative = Path(path.name)
+    text = relative.as_posix()
+    if not text:
+        text = Path(path.name).as_posix() or "."
+    if is_dir:
+        return text.rstrip("/") + "/"
+    return text
+
+
 def default_artifacts(output_dir: str) -> dict[str, str | None]:
-    base = str(output_dir).rstrip("/")
+    del output_dir
     return {
-        "bmodel": f"{base}/{BMODEL_FILENAME}",
-        "tokenizer_gguf": f"{base}/{TOKENIZER_GGUF_FILENAME}",
+        "bmodel": BMODEL_FILENAME,
+        "tokenizer_gguf": TOKENIZER_GGUF_FILENAME,
         "config_dir": None,
     }
 
@@ -165,20 +199,41 @@ def build_manifest(
     source: Any,
     *,
     artifacts: dict[str, str | None] | None = None,
+    nets: list[dict[str, Any]] | None = None,
+    extra_source: dict[str, Any] | None = None,
+    compile_section: dict[str, Any] | None = None,
+    comparison_section: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a manifest v1 mapping from resolved metadata and plans."""
+    """Build a manifest v1 mapping from resolved metadata and actual nets."""
 
     source_section = _source_section(source)
-    artifact_section = artifacts or default_artifacts(policy.output_dir)
+    if extra_source:
+        if "files" in extra_source:
+            source_section["files"] = dict(extra_source["files"])
+        if "weight_shards" in extra_source:
+            source_section["weight_shards"] = list(extra_source["weight_shards"])
+    raw_artifacts = artifacts or default_artifacts(policy.output_dir)
+    artifact_section: dict[str, str | None] = {}
+    for key, value in raw_artifacts.items():
+        if value is None:
+            artifact_section[key] = None
+        else:
+            artifact_section[key] = _portable_artifact(
+                value,
+                policy.output_dir,
+                is_dir=key == "config_dir",
+            )
+    policy_section = policy.to_dict()
+    policy_section["output_dir"] = portable_output_dir(policy.output_dir)
     kv_per_token = kv_bytes_per_token_per_layer(model)
     manifest = {
         "manifest_version": MANIFEST_VERSION,
         "tool": {"name": TOOL_NAME, "version": __version__},
         "source": source_section,
         "model": model.to_manifest_dict(),
-        "policy": policy.to_dict(),
+        "policy": policy_section,
         "quant": quant_recipe(policy.quant),
-        "nets": plan.to_manifest_nets(),
+        "nets": list(nets) if nets is not None else plan.to_manifest_nets(),
         "kv": {
             "layout": "per_layer_k_v",
             "dtype": "bf16",
@@ -191,6 +246,10 @@ def build_manifest(
         },
         "artifacts": artifact_section,
     }
+    if compile_section is not None:
+        manifest["compile"] = compile_section
+    if comparison_section is not None:
+        manifest["comparison"] = comparison_section
     validate_manifest(manifest)
     return manifest
 
@@ -299,6 +358,10 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
                     raise ManifestError(f"net {name!r} tensor shape must be a non-empty array")
                 for dim_index, dim in enumerate(shape):
                     _require_positive_int(dim, f"net {name} tensor shape[{dim_index}]")
+        if "bmodel_sha256" in entry and entry["bmodel_sha256"] is not None:
+            _validate_hash(entry["bmodel_sha256"], f"net {name} bmodel_sha256")
+        if "bmodel_bytes" in entry and entry["bmodel_bytes"] is not None:
+            _require_positive_int(entry["bmodel_bytes"], f"net {name} bmodel_bytes")
 
     history_kv = policy["history_kv"]
     if history_kv:
@@ -350,6 +413,100 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
         _require_string(artifacts[key], f"artifacts.{key}")
     if artifacts["config_dir"] is not None:
         _require_string(artifacts["config_dir"], "artifacts.config_dir")
+    for optional_artifact in (
+        "comparison",
+        "model_tool_info",
+        "state",
+        "ds4_inspect_log",
+    ):
+        if optional_artifact in artifacts and artifacts[optional_artifact] is not None:
+            _require_string(artifacts[optional_artifact], f"artifacts.{optional_artifact}")
+
+    if "weight_shards" in source and source["weight_shards"] is not None:
+        shards = source["weight_shards"]
+        if not isinstance(shards, list):
+            raise ManifestError("manifest field 'source.weight_shards' must be an array")
+        for index, shard in enumerate(shards):
+            shard = _require_mapping(shard, f"source.weight_shards[{index}]")
+            _require_keys(shard, ("name", "bytes", "sha256"), f"source.weight_shards[{index}]")
+            _require_string(shard["name"], f"source.weight_shards[{index}].name")
+            _require_positive_int(shard["bytes"], f"source.weight_shards[{index}].bytes")
+            _validate_hash(shard["sha256"], f"source.weight_shards[{index}].sha256")
+
+    if "compile" in manifest and manifest["compile"] is not None:
+        compile_section = _require_mapping(manifest["compile"], "compile")
+        _require_keys(
+            compile_section,
+            (
+                "python",
+                "tpu_mlir",
+                "binaries",
+                "workers",
+                "dynamic",
+                "disable_layer_group",
+                "addr_mode",
+                "flags",
+                "per_net_bmodel_bytes",
+                "combined_bmodel_bytes",
+                "started_at",
+                "finished_at",
+            ),
+            "compile",
+        )
+        _require_string(compile_section["python"], "compile.python")
+        _require_string(compile_section["tpu_mlir"], "compile.tpu_mlir")
+        binaries = _require_mapping(compile_section["binaries"], "compile.binaries")
+        for binary in ("model_deploy.py", "model_tool"):
+            if binary in binaries:
+                _require_string(binaries[binary], f"compile.binaries.{binary}")
+        _require_positive_int(compile_section["workers"], "compile.workers")
+        _require_bool(compile_section["dynamic"], "compile.dynamic")
+        _require_bool(compile_section["disable_layer_group"], "compile.disable_layer_group")
+        addr_mode = _require_mapping(compile_section["addr_mode"], "compile.addr_mode")
+        for key in ("common", "cache", "head"):
+            if key not in addr_mode:
+                raise ManifestError(
+                    f"manifest section 'compile.addr_mode' is missing required field "
+                    f"'compile.addr_mode.{key}'"
+                )
+            _require_string(addr_mode[key], f"compile.addr_mode.{key}")
+        if not isinstance(compile_section["flags"], list):
+            raise ManifestError("manifest field 'compile.flags' must be an array")
+        per_net = _require_mapping(
+            compile_section["per_net_bmodel_bytes"], "compile.per_net_bmodel_bytes"
+        )
+        for name, size in per_net.items():
+            _require_positive_int(size, f"compile.per_net_bmodel_bytes.{name}")
+        _require_positive_int(
+            compile_section["combined_bmodel_bytes"], "compile.combined_bmodel_bytes"
+        )
+        _require_string(compile_section["started_at"], "compile.started_at")
+        _require_string(compile_section["finished_at"], "compile.finished_at")
+
+    if "comparison" in manifest and manifest["comparison"] is not None:
+        comparison = _require_mapping(manifest["comparison"], "comparison")
+        _require_keys(
+            comparison,
+            ("status", "structural", "numeric_smoke", "reference", "report_path"),
+            "comparison",
+        )
+        if comparison["status"] not in ("pass", "fail", "disabled", "skipped"):
+            raise ManifestError(
+                f"manifest field 'comparison.status' has unknown value {comparison['status']!r}"
+            )
+        if comparison["structural"] not in ("pass", "fail", "skipped"):
+            raise ManifestError(
+                "manifest field 'comparison.structural' has unknown value "
+                f"{comparison['structural']!r}"
+            )
+        if comparison["numeric_smoke"] not in ("pass", "fail", "skipped", "error"):
+            raise ManifestError(
+                "manifest field 'comparison.numeric_smoke' has unknown value "
+                f"{comparison['numeric_smoke']!r}"
+            )
+        _require_string(comparison["report_path"], "comparison.report_path")
+        if comparison["reference"] is not None:
+            _require_string(comparison["reference"], "comparison.reference")
 
 
 def write_manifest(
@@ -368,14 +525,28 @@ def write_manifest(
             value = artifacts[key]
             if value is None:
                 continue
-            if not Path(value).exists():
+            candidate = Path(value)
+            if not candidate.is_absolute():
+                candidate = path.parent / candidate
+            if not candidate.exists():
                 raise ManifestError(f"manifest artifact {key!r} does not exist: {value}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
     try:
-        path.write_text(
-            json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        with tempfile.NamedTemporaryFile(
+            "w",
             encoding="utf-8",
-        )
+            dir=path.parent,
+            prefix=path.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            json.dump(manifest, handle, indent=2, sort_keys=True, ensure_ascii=False)
+            handle.write("\n")
+        os.replace(temporary, path)
     except OSError as exc:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
         raise ManifestError(f"cannot write manifest {path}: {exc}") from exc
     return path

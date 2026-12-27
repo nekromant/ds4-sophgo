@@ -1,17 +1,26 @@
 # Artifacts
 
-M0 defines the output contract even though it does not compile a bmodel.  The
-conversion stub never creates these files.
+M1 writes real deployment artifacts for the pinned Qwen2.5-1.5B target.
 
 ## Output layout
 
 ```text
 ./out/<slug>_<quant>_<chip>/
-  model.bmodel        # M1: compiled bmodel
+  model.bmodel        # combined bmodel (atomic temp + rename)
   tokenizer.gguf      # compact metadata/tokenizer artifact (no weights)
   manifest.json       # machine contract for ds4 (output only)
-  config/             # optional copied config/tokenizer files
-  state.json          # M1 resume state (M0 no-op)
+  comparison.json     # structural gate + optional numeric smoke result
+  config/             # copied config/tokenizer/chat-template files
+  state.json          # recipe-hash resume state
+  logs/
+    model_tool_info.txt   # captured model_tool --info and --print
+    model_tool_combine.log
+    ds4_inspect.txt       # when ds4 inspect was attempted
+    <net>.log             # per-net deploy logs (kept on failure, cleaned on success)
+  <bmodel_dir>/       # per-net intermediates while compiling
+    embedding/embedding.bmodel
+    block_0/block_0.bmodel
+    ...
 ```
 
 The slug is lowercase, keeps `[a-z0-9._-]`, replaces all other characters with
@@ -23,89 +32,79 @@ an HF repo id the final component is used, so
 ## `manifest.json` v1
 
 The manifest is written after a conversion and is **never accepted as CLI
-input**.  Required top-level sections are `manifest_version`, `tool`, `source`,
-`model`, `policy`, `quant`, `nets`, `kv`, and `artifacts`.
+input**.  Required top-level sections remain `manifest_version`, `tool`,
+`source`, `model`, `policy`, `quant`, `nets`, `kv`, and `artifacts`.  M1 adds
+optional validated sections `source.weight_shards`, `compile`, and `comparison`.
 
-Example (nets abbreviated; a real manifest lists every layer):
+Key M1 changes:
+
+- `nets` comes from the actual compiled bmodel (`model_tool --info`/`--print`),
+  not the M0 planning table.  Every entry has `name`, `role`, `stage`,
+  `seq_len`, real `inputs`/`outputs`, and optional `bmodel_sha256`/`bmodel_bytes`.
+- `source.files` records SHA-256 for config/tokenizer/generation/index files.
+- `source.weight_shards` lists `{name, bytes, sha256}` for every safetensors
+  shard actually read.
+- `compile` records Python/`tpu_mlir` versions, binaries, workers, the inspected
+  reference profile, chosen `lm_head`/dynamic/layer-group/address-mode flags,
+  per-net and combined sizes, and timestamps.
+- `comparison` records structural/numeric status, the `comparison.json` path,
+  and `ds4_inspect`/`ds4_metadata_mode_required` when the compact GGUF was
+  presented to ds4.
+- `artifacts` adds optional `comparison`, `model_tool_info`, `state`, and
+  `ds4_inspect_log`.
+- `artifacts` values are **relative to the manifest/artifact directory**, e.g.
+  `model.bmodel`, `tokenizer.gguf`, `config/`, `logs/model_tool_info.txt`.
+  `policy.output_dir` keeps a relative user-supplied path as given and otherwise
+  uses the directory basename, so the manifest never embeds a build-host path.
+  `compile.binaries`, source provenance, and the external reference path remain
+  informational and may be absolute.
+
+Example (abbreviated; a real manifest lists every layer):
 
 ```json
 {
   "manifest_version": 1,
   "tool": {"name": "bmodel-tools", "version": "0.1.0"},
   "source": {
-    "kind": "hf_repo",
-    "id": "Qwen/Qwen2.5-1.5B-Instruct",
-    "revision": "main-or-commit",
-    "files": {
-      "config.json": "sha256:...",
-      "tokenizer.json": "sha256:...",
-      "model.safetensors.index.json": "sha256:..."
-    },
+    "kind": "local_hf",
+    "id": "/models/Qwen2.5-1.5B-Instruct",
+    "revision": "local",
+    "files": {"config.json": "sha256:...", "tokenizer.json": "sha256:..."},
+    "weight_shards": [
+      {"name": "model-00001-of-00002.safetensors", "bytes": 1987654321, "sha256": "sha256:..."}
+    ],
     "gguf_sha256": null
-  },
-  "model": {
-    "architecture": "qwen2",
-    "model_type": "qwen2",
-    "n_layers": 28,
-    "hidden_size": 1536,
-    "n_heads": 12,
-    "n_kv_heads": 2,
-    "head_dim": 128,
-    "intermediate_size": 8960,
-    "vocab_size": 151936,
-    "max_position_embeddings": 32768,
-    "rope_theta": 1000000.0,
-    "tie_word_embeddings": false
   },
   "policy": {
     "chip": "bm1684x",
-    "ctx": 8192,
+    "ctx": 2048,
     "prefill_chunk": 2048,
-    "history_kv": true,
-    "workers": 2,
+    "history_kv": false,
+    "workers": 1,
     "validation": false,
     "resume": true,
     "output_dir": "./out/qwen2.5-1.5b-instruct_w4bf16_bm1684x"
   },
-  "quant": {
-    "recipe": "w4bf16",
-    "weight_bits": 4,
-    "group_size": 64,
-    "activation": "bf16",
-    "symmetric": false
-  },
   "nets": [
-    {
-      "name": "block_0",
-      "role": "prefill_block",
-      "stage": "prefill",
-      "seq_len": 2048,
-      "inputs": [{"name": "input_states", "shape": [1, 2048, 1536], "dtype": "bf16"}],
-      "outputs": [{"name": "output_states", "shape": [1, 2048, 1536], "dtype": "bf16"}]
-    },
-    {
-      "name": "block_kv_0",
-      "role": "prefill_history_block",
-      "stage": "prefill",
-      "seq_len": 2048,
-      "inputs": [
-        {"name": "input_states", "shape": [1, 2048, 1536], "dtype": "bf16"},
-        {"name": "history_k", "shape": [1, 8192, 2, 128], "dtype": "bf16"},
-        {"name": "history_v", "shape": [1, 8192, 2, 128], "dtype": "bf16"}
-      ],
-      "outputs": [{"name": "output_states", "shape": [1, 2048, 1536], "dtype": "bf16"}]
-    },
     {
       "name": "block_cache_0",
       "role": "decode_block",
       "stage": "decode",
       "seq_len": 1,
       "inputs": [
-        {"name": "input_states", "shape": [1, 1, 1536], "dtype": "bf16"},
-        {"name": "history_k", "shape": [1, 8192, 2, 128], "dtype": "bf16"},
-        {"name": "history_v", "shape": [1, 8192, 2, 128], "dtype": "bf16"}
+        {"name": "input_states", "shape": [1, 1, 1536], "dtype": "float32"},
+        {"name": "position_ids", "shape": [1, 1], "dtype": "int32"},
+        {"name": "attention_mask", "shape": [1, 1, 1, 2049], "dtype": "float32"},
+        {"name": "history_k", "shape": [1, 2048, 2, 128], "dtype": "float32"},
+        {"name": "history_v", "shape": [1, 2048, 2, 128], "dtype": "float32"}
       ],
-      "outputs": [{"name": "output_states", "shape": [1, 1, 1536], "dtype": "bf16"}]
+      "outputs": [
+        {"name": "output_states", "shape": [1, 1, 1536], "dtype": "float32"},
+        {"name": "key_cache", "shape": [1, 1, 2, 128], "dtype": "float32"},
+        {"name": "value_cache", "shape": [1, 1, 2, 128], "dtype": "float32"}
+      ],
+      "bmodel_sha256": "sha256:...",
+      "bmodel_bytes": 123456
     }
   ],
   "kv": {
@@ -114,92 +113,144 @@ Example (nets abbreviated; a real manifest lists every layer):
     "n_layers": 28,
     "n_kv_heads": 2,
     "head_dim": 128,
-    "ctx": 8192,
+    "ctx": 2048,
     "bytes_per_token_per_layer": 1024,
-    "total_bytes": 234881024
+    "total_bytes": 58720256
+  },
+  "compile": {
+    "python": "3.10",
+    "tpu_mlir": "1.31",
+    "binaries": {"model_deploy.py": "/usr/local/bin/model_deploy.py", "model_tool": "/usr/local/bin/model_tool"},
+    "workers": 1,
+    "dynamic": false,
+    "disable_layer_group": false,
+    "lm_head_mode": "modern_topk",
+    "addr_mode": {"common": "basic", "cache": "io_alone", "head": "basic"},
+    "per_net_bmodel_bytes": {"embedding": 1, "block_0": 2},
+    "combined_bmodel_bytes": 3,
+    "started_at": "...",
+    "finished_at": "..."
+  },
+  "comparison": {
+    "status": "pass",
+    "structural": "pass",
+    "numeric_smoke": "skipped",
+    "reference": "./reference/qwen2.5-1.5b_int4_seq2048_1dev.bmodel",
+    "report_path": "comparison.json"
   },
   "artifacts": {
-    "bmodel": "./out/qwen2.5-1.5b-instruct_w4bf16_bm1684x/model.bmodel",
-    "tokenizer_gguf": "./out/qwen2.5-1.5b-instruct_w4bf16_bm1684x/tokenizer.gguf",
-    "config_dir": null
+    "bmodel": "model.bmodel",
+    "tokenizer_gguf": "tokenizer.gguf",
+    "config_dir": "config/",
+    "comparison": "comparison.json",
+    "model_tool_info": "logs/model_tool_info.txt",
+    "state": "state.json"
   }
 }
 ```
 
-The writer serializes stable, sorted, indented JSON.  It refuses artifact paths
-that do not exist unless the explicit test-only `allow_missing_artifacts` flag
-is set; the CLI cannot set it.  The manifest validator checks required keys,
-positive dimensions, known net roles/stages, unique net names, non-empty nets,
-history-KV role presence, and:
+Relative artifact values are resolved against the manifest's directory by the
+writer and by consumers.  The writer serializes stable, sorted, indented JSON
+atomically (temp + rename).  It refuses artifact paths that do not exist unless
+the explicit test-only `allow_missing_artifacts` flag is set; the CLI cannot set
+it.  The validator
+checks required keys, positive dimensions, known roles/stages, unique names,
+history-KV role presence, optional shard/compile/comparison types, and:
 
 ```text
 kv.n_layers × kv.ctx × kv.bytes_per_token_per_layer == kv.total_bytes
 ```
 
-## Source hashing and revision
+## `comparison.json`
 
-For HF repos and local HF directories, SHA-256 hashes are recorded for the files
-actually used:
+Structural comparison is the hard gate.  The report contains:
 
-- `config.json`, `generation_config.json`
-- tokenizer files (`tokenizer*`, `vocab.json`, `merges.txt`, `*.model`)
-- the weight index (`model.safetensors.index.json`)
+- reference and target paths plus SHA-256/size;
+- `structural.status` (`pass`/`fail`/`skipped`), named issues, warnings, role
+  counts, both `lm_head` modes, and memory deltas;
+- `numeric.status` (`pass`/`fail`/`skipped`/`error`), backend, reason, prompt,
+  token ids, and whatever metrics the existing runner reported;
+- an optional `ds4_inspect` record and `ds4_metadata_mode_required` note.
 
-Full safetensors shards are covered by the index rather than hashed one by one.
-For GGUF sources, the selected GGUF file is hashed and recorded as both a file
-entry and `source.gguf_sha256`.  The resolved revision is the 40-hex snapshot id
-when `snapshot_download` returned a standard `snapshots/<sha>` path, otherwise
-the requested revision or `local`.
-
-`--info` resolves metadata without hashing, so inspecting a large GGUF does not
-stream its weight payload.  `--download` and the future conversion manifest
-compute and record the hashes.
-
-## Compact tokenizer GGUF
-
-The compact writer copies every metadata key/value record, including tokenizer
-arrays (`tokenizer.ggml.tokens`, `merges`, `scores`, `token_type`, and the chat
-template).  It never copies tensor payloads.
-
-GGUF has **no per-tensor data-length field**.  A reader derives each tensor's
-byte count from its dimensions and GGML dtype, and a real-shape entry therefore
-implies a real payload.  The compact writer supports two honest forms:
-
-1. **Default: `n_tensors = 0`.**  The tensor directory is omitted entirely.  This
-   is unambiguous and smallest.
-2. **Compatibility mode: zero-element entries.**  Each source tensor keeps its
-   name and dtype but its first dimension becomes `0`, so every derived byte
-   count is `0` and no payload follows.
-
-The writer rejects real-shape entries without payload, and rejects payload
-length mismatches, before opening the destination file.  The compact artifact is
-metadata-only by contract and must never be treated as a weight source.  The
-output for a normal tokenizer is a few megabytes, not the size of the model.
-
-The test fixture builds a synthetic GGUF with metadata, tokenizer arrays, and
-several known-shape tensors with payloads.  The tests assert metadata/tokenizer
-equality, `n_tensors = 0` or zero derived bytes, no copied payload, and a compact
-size well below the source.  They do not assert weight-shape fidelity.
-
-### ds4 metadata-only risk
-
-The current ds4 loader computes absolute tensor offsets and skips its file-size
-bounds check only when `t->bytes == 0`.  Zero-element entries can therefore parse,
-while real-shape entries require the full payload.  However, ds4's model-shape
-and tensor validation still need a metadata-only mode before it can consume the
-compact GGUF as the `-m` artifact.  This is an explicit M1 open question, not an
-assumption.  Never point the current runtime at the compact file as weights.
-
-For an HF safetensors source, full tokenizer synthesis (vocab, merges, special
-tokens, chat template) is deferred.  M0 exposes
-`synthesize_hf_tokenizer_gguf()` as a typed `NotImplementedInM0` stub that writes
-no file and reports that synthesis lands in M1.
+`--require-numeric` turns `numeric.status = "skipped"` into a conversion failure.
+A structural `fail` exits nonzero even when numeric was skipped.  Without a
+reference, structural is `skipped` and the manifest records comparison as
+`disabled`; the tool does not claim a structural gate it did not run.
 
 ## Resume state
 
-Resume is on by default.  M1 will recognize completed per-net intermediates and
-record them in `state.json` inside the output directory.  `convert.load_resume_state()`
-is wired as a no-op in M0, and the conversion stub creates no state file.
+`state.json` is versioned and keyed by net name:
+
+```json
+{
+  "version": 1,
+  "recipe_hash": "sha256:...",
+  "nets": {
+    "block_0": {
+      "status": "complete",
+      "mlir_sha256": "sha256:...",
+      "bmodel_sha256": "sha256:...",
+      "size": 123456,
+      "argv": ["model_deploy.py", "--mlir", "block_0.mlir", "..."],
+      "with_size": false,
+      "completed_at": "2025-01-01T00:00:00+00:00"
+    }
+  }
+}
+```
+
+A net is skipped only when the state entry is `complete`, the recipe hash
+matches, the bmodel exists, and its SHA-256 and size still match.  `--no-resume`
+ignores and rebuilds.  Layer npz files are temporary and never part of validity.
+A failed net is recorded as `failed`; the previously combined `model.bmodel`
+stays untouched.
+
+## Source hashing and revision
+
+For HF repos and local HF directories, SHA-256 hashes are recorded for
+`config.json`, `generation_config.json`, tokenizer files, the chat template, and
+the weight index.  Every `*.safetensors` shard actually read is also hashed and
+sized.  For GGUF sources, the selected GGUF file is hashed and recorded as both
+a file entry and `source.gguf_sha256`.  The resolved revision is the 40-hex
+snapshot id when `snapshot_download` returned a standard `snapshots/<sha>` path,
+otherwise the requested revision or `local`.
+
+## Compact tokenizer GGUF
+
+For HF safetensors sources, `synthesize_hf_tokenizer_gguf()` builds a compact
+metadata-only GGUF from `tokenizer.json`/`tokenizer_config.json`/
+`special_tokens_map.json` (with a `transformers` fast-tokenizer fallback).  It:
+
+- builds a token string array indexed by id for `0 .. vocab_size-1`, merging the
+  base vocab, added tokens, and special ids;
+- fills unused ids with deterministic `<|unused_{id}|>` and token type `UNUSED`;
+- emits merges, token types, special-token ids, the chat template, model
+  `gpt2`, pre `qwen2`, and Qwen2 block/attention/RoPE/context metadata;
+- fails with a named error when an id is `>= vocab_size` and warns rather than
+  inventing a missing chat template;
+- writes `n_tensors = 0` by default.  GGUF has no per-tensor data-length field,
+  so real-shape entries without payload are rejected.  The zero-element mode is
+  retained for compatibility tests.
+
+`config/` copies `config.json`, `generation_config.json`, tokenizer files, and
+the chat template.  The compact artifact is metadata-only and is never opened as
+a weight source by the compiler or comparison harness.
+
+### ds4 compact-GGUF limitation
+
+After writing `tokenizer.gguf`, M1 attempts
+`ds4 --inspect --tpu -m tokenizer.gguf` when a `ds4` binary is available and
+captures stdout/stderr to `logs/ds4_inspect.txt`.  The current ds4
+`config_validate_model()` understands `deepseek41`, `glm-dsa`, `glm5-next`,
+`qwen4exp`, and `mistral5`; a `qwen2` GGUF falls through to DeepSeek validation
+and is expected to be rejected.
+
+M1 records the exact rejection, keeps the `config/` fallback, and adds a
+`ds4_metadata_mode_required` note.  It does **not** modify `ds4.c`, `tpu/`, or
+`reference/`, and does not claim ds4 runtime weight support.  A minimal
+metadata-only ds4 inspect mode (skip family-specific weight/shape validation
+when `opt.inspect_only && backend == TPU && n_tensors == 0`) is a separate
+follow-up proposal.
 
 ## License
 

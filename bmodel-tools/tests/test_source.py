@@ -64,6 +64,38 @@ def test_hf_info_patterns_revision_and_hashes(tmp_path: Path) -> None:
     assert resolved.gguf_sha256 is None
 
 
+def test_ensure_conversion_files_fetches_weight_patterns(tmp_path: Path) -> None:
+    path, fake = _snapshot(tmp_path)
+    resolved = source.resolve_source(
+        "org/model",
+        mode="convert",
+        snapshot_download=fake,
+        compute_hashes=False,
+    )
+    assert list(fake.calls[0]["allow_patterns"]) == list(source.INFO_ALLOW_PATTERNS)
+
+    full = source.ensure_conversion_files(resolved, snapshot_download=fake)
+    assert list(fake.calls[-1]["allow_patterns"]) == list(source.CONVERSION_ALLOW_PATTERNS)
+    assert full.root == path
+    assert full.config_path == path / "config.json"
+
+
+def test_ensure_conversion_files_is_a_noop_for_local_sources(
+    tmp_path: Path,
+    hf_dir: Path,
+) -> None:
+    resolved = source.resolve_source(str(hf_dir), mode="convert", compute_hashes=False)
+    calls = []
+
+    def downloader(**kwargs):
+        calls.append(kwargs)
+        return str(hf_dir)
+
+    full = source.ensure_conversion_files(resolved, snapshot_download=downloader)
+    assert calls == []
+    assert full is resolved
+
+
 def test_download_uses_conversion_patterns(tmp_path: Path) -> None:
     _, fake = _snapshot(tmp_path)
     source.resolve_source(

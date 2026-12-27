@@ -109,8 +109,19 @@ def test_net_plan_history_kv_on(tiny_model) -> None:
     assert by_name["lm_head"].seq_len == 1
     assert len(plan.by_role("prefill_history_block")) == tiny_model.n_layers
 
-    history_shape = by_name["block_kv_0"].inputs[1].shape
-    assert history_shape == (1, 8192, 2, 16)
+    block_kv = by_name["block_kv_0"]
+    inputs = {tensor.name: tensor for tensor in block_kv.inputs}
+    assert set(inputs) == {
+        "input_states",
+        "position_ids",
+        "attention_mask",
+        "history_k",
+        "history_v",
+    }
+    assert inputs["history_k"].shape == (1, 8192, 2, 16)
+    assert inputs["attention_mask"].shape == (1, 1, 2048, 8192 + 2048)
+    outputs = {tensor.name: tensor for tensor in block_kv.outputs}
+    assert outputs["k_cache"].shape == (1, 8192 + 2048, 2, 16)
 
 
 def test_net_plan_history_kv_off_has_no_block_kv(tiny_model) -> None:
@@ -132,8 +143,42 @@ def test_sample_head_is_optional(tiny_model) -> None:
         history_kv=False,
         include_sample_head=True,
     )
-    assert "sample_head" not in {net.name for net in without.nets}
-    assert "sample_head" in {net.name for net in with_sample.nets}
+    assert "greedy_head" not in {net.name for net in without.nets}
+    assert "greedy_head" in {net.name for net in with_sample.nets}
+    assert without.by_role("lm_head")[0].outputs[0].shape == (1, 1)
+    assert with_sample.by_role("lm_head")[0].outputs[0].shape == (1, tiny_model.vocab_size)
+
+
+def test_planned_signatures_are_compiler_accurate(tiny_model) -> None:
+    plan = info.build_net_plan(tiny_model, ctx=2048, chunk=1024, history_kv=False)
+    by_name = {net.name: net for net in plan.nets}
+
+    block = by_name["block_0"]
+    assert {tensor.name for tensor in block.inputs} == {
+        "input_states",
+        "position_ids",
+        "attention_mask",
+    }
+    assert {tensor.name for tensor in block.outputs} == {
+        "output_states",
+        "k_cache",
+        "v_cache",
+    }
+    decode = by_name["block_cache_0"]
+    assert {tensor.name for tensor in decode.inputs} == {
+        "input_states",
+        "position_ids",
+        "attention_mask",
+        "history_k",
+        "history_v",
+    }
+    assert decode.inputs[2].shape == (1, 1, 1, 2049)
+    assert decode.outputs[1].shape == (1, 1, 2, 16)
+    lm_head = by_name["lm_head"]
+    assert lm_head.inputs[0].name == "hidden_states"
+    assert lm_head.inputs[0].shape == (1, tiny_model.hidden_size)
+    assert lm_head.outputs[0].name == "token_id"
+    assert lm_head.outputs[0].dtype == "int32"
 
 
 def test_human_summary_contains_required_sections(tiny_model) -> None:
@@ -156,6 +201,10 @@ def test_human_summary_contains_required_sections(tiny_model) -> None:
     assert "prefill_embedding" in rendered
     assert "prefill_history_block" in rendered
     assert "decode_block" in rendered
+    assert "lm_head output mode:" in rendered
+    assert "Net signatures (compiler-accurate):" in rendered
+    assert "attention_mask" in rendered
+    assert "history_k" in rendered
     assert "weights:" in rendered
     assert "KV cache at ctx=8192" in rendered
     assert "prefill activation at chunk=2048" in rendered
@@ -169,6 +218,9 @@ def test_info_cli_creates_no_output_and_imports_no_compiler(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    import sys
+
+    monkeypatch.delitem(sys.modules, "tpu_mlir", raising=False)
     monkeypatch.chdir(tmp_path)
     code = cli.main(["--info", str(hf_dir)])
     captured = capsys.readouterr()
@@ -183,7 +235,8 @@ def test_info_cli_creates_no_output_and_imports_no_compiler(
 def test_net_plan_kv_capacity_uses_ctx_not_chunk(tiny_model) -> None:
     plan = info.build_net_plan(tiny_model, ctx=8192, chunk=2048, history_kv=True)
     block_cache = {net.name: net for net in plan.nets}["block_cache_0"]
-    assert block_cache.inputs[1].shape[1] == 8192
+    history = {tensor.name: tensor for tensor in block_cache.inputs}["history_k"]
+    assert history.shape[1] == 8192
     assert block_cache.seq_len == 1
 
 

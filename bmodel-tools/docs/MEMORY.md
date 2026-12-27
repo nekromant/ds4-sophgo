@@ -24,11 +24,22 @@ a clear diagnostic.
 - With history KV on, the plan adds `block_kv_{i}` (`prefill_history_block`) at
   `chunk` for every layer.  The net reads history K/V and appends the new chunk.
 - With history KV off, only `block_{i}` and `block_cache_{i}` are planned.
-- Each block is compiled and processed independently.  At most the configured
-  worker count is active, and the tool never materializes all layers or a
-  whole-model ONNX graph.
+- The M1 scheduler generates one layer's `block_i`/`block_cache_i` MLIR and its
+  shared weight npz, compiles both nets with at most the configured worker cap,
+  verifies the bmodels, updates `state.json`, deletes the npz, and only then
+  advances to layer N+1.  It never calls `gen_all_mlir()`, `compile_all()`, or
+  `run()`, and never materializes all layers or a whole-model ONNX graph.
+- The top nets (`embedding`, `embedding_cache`, `lm_head`) are generated once,
+  compiled, and their npz files are deleted before layer streaming.
+- `torch.set_num_threads(1)` and `LLM_GEN_MLIR_WORKERS=1` are set defensively so
+  the upstream MLIR importer does not spawn its own thread pool.
 - Full-context test-input generation (`--gen_test_input` at `ctx`) and
-  full-context validation are not planned by default.
+  full-context validation are never planned.  `--validate-nets` may validate
+  only the tiny `embedding_cache`/`lm_head` nets.
+
+The actual footprint is recorded after conversion in
+`manifest.compile.per_net_bmodel_bytes` and `combined_bmodel_bytes`.  Those are
+real compiler outputs, not estimates; the planning estimate remains guidance.
 
 ## Estimates
 

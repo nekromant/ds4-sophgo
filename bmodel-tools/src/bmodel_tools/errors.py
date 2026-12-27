@@ -5,11 +5,14 @@ from __future__ import annotations
 EXIT_OK = 0
 EXIT_INTERNAL = 1
 EXIT_USAGE = 2
+EXIT_COMPILER = 3
 EXIT_CONVERSION_PENDING = 3
 EXIT_SOURCE = 4
 EXIT_POLICY = 5
 EXIT_MANIFEST = 6
+EXIT_COMPILE = 7
 EXIT_IO = 7
+EXIT_COMPARISON = 8
 
 
 class BmodelToolsError(Exception):
@@ -58,6 +61,10 @@ class GGUFFormatError(BmodelToolsError):
     exit_code = EXIT_IO
 
 
+class TokenizerSynthesisError(GGUFFormatError):
+    """An HF tokenizer cannot be mapped onto the model vocabulary safely."""
+
+
 class CompilerEnvironmentError(BmodelToolsError):
     """Conversion was requested outside the Python 3.10 / tpu_mlir environment.
 
@@ -69,13 +76,31 @@ class CompilerEnvironmentError(BmodelToolsError):
     exit_code = EXIT_CONVERSION_PENDING
 
 
+class CompilerAdapterError(BmodelToolsError):
+    """The installed tpu_mlir wheel lacks a required converter surface."""
+
+    exit_code = EXIT_COMPILER
+
+
+class CompileError(BmodelToolsError):
+    """A model_deploy.py or model_tool command failed or produced no artifact."""
+
+    exit_code = EXIT_COMPILE
+
+
+class ComparisonError(BmodelToolsError):
+    """Structural comparison failed or numeric proof was required but absent."""
+
+    exit_code = EXIT_COMPARISON
+
+
 class CompilerIntegrationPending(BmodelToolsError):
-    """M0 boundary: the plan resolved, but compilation lands in M1."""
+    """Historical M0 boundary retained for import compatibility; unused in M1."""
 
     exit_code = EXIT_CONVERSION_PENDING
 
 
 class NotImplementedInM0(BmodelToolsError):
-    """A deliberately deferred feature that returns in M1."""
+    """A deliberately deferred feature; unused once M1 landed."""
 
     exit_code = EXIT_CONVERSION_PENDING

@@ -383,8 +383,8 @@ def load_model_info(source: Any) -> ModelInfo:
     raise InfoError("resolved source has neither config.json nor a GGUF file")
 
 
-def _kv_shape(model: ModelInfo, ctx: int) -> tuple[int, int, int, int]:
-    return (1, ctx, model.n_kv_heads, model.head_dim)
+def _kv_shape(model: ModelInfo, capacity: int) -> tuple[int, int, int, int]:
+    return (1, capacity, model.n_kv_heads, model.head_dim)
 
 
 def build_net_plan(
@@ -395,9 +395,18 @@ def build_net_plan(
     history_kv: bool,
     include_sample_head: bool = False,
 ) -> NetPlan:
-    """Build the deterministic M1 net set described in the design."""
+    """Build the compiler-accurate M1 net set.
+
+    Shapes and tensor names follow the upstream ``tpu_mlir==1.31`` Qwen2
+    ``LlmConverter`` graph (``input_ids``, ``position_ids``, ``attention_mask``,
+    ``history_k``/``history_v`` and the new ``key_cache``/``value_cache``
+    outputs).  The decode attention-mask length is ``ctx + 1`` because upstream
+    reserves the current decode position in addition to the cached positions.
+    """
 
     hidden = model.hidden_size
+    kv_heads = model.n_kv_heads
+    head_dim = model.head_dim
     nets: list[NetSpec] = []
 
     nets.append(
@@ -406,8 +415,8 @@ def build_net_plan(
             role="prefill_embedding",
             stage="prefill",
             seq_len=chunk,
-            inputs=(TensorSpec("token_ids", (1, chunk), INT32),),
-            outputs=(TensorSpec("input_states", (1, chunk, hidden), BF16),),
+            inputs=(TensorSpec("input_ids", (1, chunk), INT32),),
+            outputs=(TensorSpec("embedding", (1, chunk, hidden), BF16),),
         )
     )
     nets.append(
@@ -416,8 +425,8 @@ def build_net_plan(
             role="decode_embedding",
             stage="decode",
             seq_len=1,
-            inputs=(TensorSpec("token_ids", (1, 1), INT32),),
-            outputs=(TensorSpec("input_states", (1, 1, hidden), BF16),),
+            inputs=(TensorSpec("input_ids", (1, 1), INT32),),
+            outputs=(TensorSpec("embedding_cache", (1, 1, hidden), BF16),),
         )
     )
 
@@ -430,11 +439,20 @@ def build_net_plan(
                 role="prefill_block",
                 stage="prefill",
                 seq_len=chunk,
-                inputs=(TensorSpec("input_states", (1, chunk, hidden), BF16),),
-                outputs=(TensorSpec("output_states", (1, chunk, hidden), BF16),),
+                inputs=(
+                    TensorSpec("input_states", (1, chunk, hidden), BF16),
+                    TensorSpec("position_ids", (1, chunk), INT32),
+                    TensorSpec("attention_mask", (1, 1, chunk, chunk), BF16),
+                ),
+                outputs=(
+                    TensorSpec("output_states", (1, chunk, hidden), BF16),
+                    TensorSpec("k_cache", (1, chunk, kv_heads, head_dim), BF16),
+                    TensorSpec("v_cache", (1, chunk, kv_heads, head_dim), BF16),
+                ),
             )
         )
         if history_kv:
+            history_capacity = ctx + chunk
             nets.append(
                 NetSpec(
                     name=f"block_kv_{layer}",
@@ -443,10 +461,24 @@ def build_net_plan(
                     seq_len=chunk,
                     inputs=(
                         TensorSpec("input_states", (1, chunk, hidden), BF16),
+                        TensorSpec("position_ids", (1, chunk), INT32),
+                        TensorSpec("attention_mask", (1, 1, chunk, history_capacity), BF16),
                         TensorSpec("history_k", history.shape, history.dtype),
                         TensorSpec("history_v", history_v.shape, history_v.dtype),
                     ),
-                    outputs=(TensorSpec("output_states", (1, chunk, hidden), BF16),),
+                    outputs=(
+                        TensorSpec("output_states", (1, chunk, hidden), BF16),
+                        TensorSpec(
+                            "k_cache",
+                            (1, history_capacity, kv_heads, head_dim),
+                            BF16,
+                        ),
+                        TensorSpec(
+                            "v_cache",
+                            (1, history_capacity, kv_heads, head_dim),
+                            BF16,
+                        ),
+                    ),
                 )
             )
         nets.append(
@@ -457,10 +489,16 @@ def build_net_plan(
                 seq_len=1,
                 inputs=(
                     TensorSpec("input_states", (1, 1, hidden), BF16),
+                    TensorSpec("position_ids", (1, 1), INT32),
+                    TensorSpec("attention_mask", (1, 1, 1, ctx + 1), BF16),
                     TensorSpec("history_k", history.shape, history.dtype),
                     TensorSpec("history_v", history_v.shape, history_v.dtype),
                 ),
-                outputs=(TensorSpec("output_states", (1, 1, hidden), BF16),),
+                outputs=(
+                    TensorSpec("output_states", (1, 1, hidden), BF16),
+                    TensorSpec("k_cache", (1, 1, kv_heads, head_dim), BF16),
+                    TensorSpec("v_cache", (1, 1, kv_heads, head_dim), BF16),
+                ),
             )
         )
 
@@ -470,19 +508,23 @@ def build_net_plan(
             role="lm_head",
             stage="output",
             seq_len=1,
-            inputs=(TensorSpec("input_states", (1, 1, hidden), BF16),),
-            outputs=(TensorSpec("logits", (1, 1, model.vocab_size), "f32"),),
+            inputs=(TensorSpec("hidden_states", (1, hidden), BF16),),
+            outputs=(
+                (TensorSpec("token_id", (1, 1), INT32),)
+                if not include_sample_head
+                else (TensorSpec("logits", (1, model.vocab_size), BF16),)
+            ),
         )
     )
     if include_sample_head:
         nets.append(
             NetSpec(
-                name="sample_head",
+                name="greedy_head",
                 role="sample_head",
                 stage="output",
                 seq_len=1,
-                inputs=(TensorSpec("logits", (1, 1, model.vocab_size), "f32"),),
-                outputs=(TensorSpec("token_ids", (1, 1), INT32),),
+                inputs=(TensorSpec("m_logits", (1, model.vocab_size), BF16),),
+                outputs=(TensorSpec("token_id", (1, 1), INT32),),
             )
         )
 
@@ -531,6 +573,34 @@ def format_model_summary(
     lines.append(f"Planned nets ({len(plan.nets)}):")
     for net in plan.nets:
         lines.append(f"  {net.name}: role={net.role} stage={net.stage} seq_len={net.seq_len}")
+    lines.append("")
+    lm_heads = plan.by_role("lm_head")
+    if lm_heads:
+        output = lm_heads[0].outputs[0] if lm_heads[0].outputs else None
+        if output is not None and output.dtype == INT32:
+            lines.append(
+                "lm_head output mode: modern top-k token id "
+                f"({output.name} {list(output.shape)} {output.dtype})"
+            )
+        elif output is not None:
+            lines.append(
+                "lm_head output mode: full logits plus greedy/sample head "
+                f"({output.name} {list(output.shape)} {output.dtype})"
+            )
+        else:
+            lines.append("lm_head output mode: unknown (no output declared)")
+        lines.append("")
+    lines.append("Net signatures (compiler-accurate):")
+    for net in plan.nets:
+        lines.append(f"  {net.name} ({net.role}, {net.stage}, seq_len={net.seq_len}):")
+        for tensor in net.inputs:
+            lines.append(
+                f"    input  {tensor.name}: shape={list(tensor.shape)} dtype={tensor.dtype}"
+            )
+        for tensor in net.outputs:
+            lines.append(
+                f"    output {tensor.name}: shape={list(tensor.shape)} dtype={tensor.dtype}"
+            )
     lines.append("")
     lines.append("Memory estimate (planning guidance):")
     lines.append(f"  weights: {format_bytes(estimate.weights_bytes)}")

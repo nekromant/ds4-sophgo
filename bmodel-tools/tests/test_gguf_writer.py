@@ -4,13 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from bmodel_tools.errors import GGUFFormatError, NotImplementedInM0
+from bmodel_tools.errors import GGUFFormatError
 from bmodel_tools.gguf_writer import (
     GGML_F32,
     GGUFTensorInfo,
     read_gguf,
     string,
-    synthesize_hf_tokenizer_gguf,
     write_compact_gguf,
     write_gguf,
 )
@@ -87,15 +86,15 @@ def test_payload_length_mismatch_is_rejected(tmp_path: Path) -> None:
     assert not destination.exists()
 
 
-def test_hf_tokenizer_synthesis_is_a_stub_that_writes_nothing(tmp_path: Path) -> None:
+def test_hf_synthesis_requires_model_info(tmp_path: Path) -> None:
+    from bmodel_tools.errors import TokenizerSynthesisError
+    from bmodel_tools.gguf_writer import synthesize_hf_tokenizer_gguf
+
     source = tmp_path / "hf"
     source.mkdir()
     (source / "config.json").write_text("{}", encoding="utf-8")
-    destination = tmp_path / "tokenizer.gguf"
-
-    with pytest.raises(NotImplementedInM0, match="M1"):
-        synthesize_hf_tokenizer_gguf(source, destination)
-    assert not destination.exists()
+    with pytest.raises(TokenizerSynthesisError, match="model_info"):
+        synthesize_hf_tokenizer_gguf(source, tmp_path / "tokenizer.gguf")
 
 
 def test_unknown_compact_mode_is_rejected(synthetic_gguf, tmp_path: Path) -> None:
