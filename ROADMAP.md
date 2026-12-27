@@ -19,7 +19,7 @@ Verdict:
 - **Tensor parallelism: not viable out of the box.** Public TPU-MLIR has no Qwen4 converter and no MoE TP. With 3 × 16 GB, TP=3 is also numerically terrible. **Pipeline parallelism (PP=3) is the sane public-stack path. TP=4 is a long-term option only if a fourth 16 GB device is available.**
 - **This is a compiler/runtime program, not a model deployment.** Rough effort to a solid 512K serving stack: **75–85 person-weeks** (≈6–7 months with 3 engineers). MVP (8K/32K, API, tools, KLD): **35–45 person-weeks**.
 
-- **Serving stack is settled: use ds4 as the base (B lane).** Fork `antirez/ds4`'s MIT server/agent (OpenAI Chat, Responses, Anthropic, SSE, tools, reasoning, sessions) and keep the existing public `ds4_engine`/`ds4_session` C ABI. Sophgo TPU work is an **internal execution module** behind that boundary (`tpu/`), not a replacement adapter. A deterministic stub lands first; the real bmodel core can be C now and C++ later behind the same C ABI. Strata is the Qwen4 algorithm/memory reference, not the serving base. Python is only for the compiler and offline KLD/eval tooling.
+- **Serving stack is settled: use ds4 as the base (B lane).** Fork `antirez/ds4`'s MIT server/agent (OpenAI Chat, Responses, Anthropic, SSE, tools, reasoning, sessions) and keep the existing public `ds4_engine`/`ds4_session` C ABI. Sophgo TPU work is an **internal execution module** behind that boundary (`tpu/`), not a replacement adapter. The deterministic stub is retired: the pre-hardware step vendors the public libsophon runtime, parses and loads a real bmodel, probes the device, and fails honestly without one. The bmodel executor is the next step. Strata is the Qwen4 algorithm/memory reference, not the serving base. Python is only for the compiler and offline KLD/eval tooling.
 
 The API server and KLD harness are not blocked on Qwen4. Build them first against a mock engine and the publicly supported **Qwen3.6-35B-A3B** bmodel.
 
@@ -612,7 +612,7 @@ Use **ds4 as the serving base** and implement the TPU compute behind its existin
 └───────────────────────────┬─────────────────────────────────┘
                             │  tpu/engine.h (internal C ABI)
 ┌───────────────────────────▼─────────────────────────────────┐
-│ TPU execution module (C stub now; C++ optional later)       │
+│ TPU execution module (C skeleton + vendored libsophon; executor next) │
 │  bmodel load, device init, KV/state, prefill/decode         │
 │  logits staging, payload body, future PP stages             │
 │  libbmrt / libbmlib (C API)                                 │
@@ -627,7 +627,7 @@ Use **ds4 as the serving base** and implement the TPU compute behind its existin
 ### Components
 
 - **Server/agent: ds4, unchanged initially.** MIT C code. We get OpenAI Chat, OpenAI Responses, Anthropic Messages, SSE, tool calls, reasoning separation, multi-session, Qwen4 chat/tool syntax, and a working agent. This is the single biggest time saver.
-- **Engine module: additive code behind `ds4.h`, not a replacement adapter.** The public `ds4_engine`/`ds4_session` objects and their C ABI stay in `ds4.c`. A `DS4_BACKEND_TPU` branch dispatches execution to `tpu/engine.{h,c}`, which owns bmodel load, device init, KV layout, PP=3 stages (later), sampling/logits staging, cancellation/progress, and KV payload I/O. It is the only place that will touch `libbmrt`. A C stub implements the seam now; the bmodel core can be compiled as C or C++ behind the same `extern "C"` ABI.
+- **Engine module: additive code behind `ds4.h`, not a replacement adapter.** The public `ds4_engine`/`ds4_session` objects and their C ABI stay in `ds4.c`. A `DS4_BACKEND_TPU` branch dispatches execution to `tpu/engine.{h,c}`, which owns bmodel load, device init, KV layout, PP=3 stages (later), sampling/logits staging, cancellation/progress, and KV payload I/O. The bmrt/libbmlib calls are confined to `tpu/bmodel.{h,c}`; a tiny `tpu/bmodel_guard.cpp` converts libbmrt’s C++ exceptions into C errors. The pre-hardware skeleton vendors libsophon, parses/loads a real bmodel, and probes the device; real execution is the next step.
 - **Tokenizer/chat: keep ds4’s Qwen4 tokenizer and rendering.** ds4 already tokenizes Qwen4 chat/tool text and has golden tests. We must feed it the Qwen4 tokenizer/vocab from our model directory; do not replace it with a second tokenizer path.
 - **Compiler: Python TPU-MLIR + new Qwen4 converter.** Offline only. The serving stack remains C/C++.
 - **Evaluation: Python + ds4 reference.** KLD/tool/perf harness is offline; use ds4 on CPU/CUDA as the behavior oracle.
@@ -658,12 +658,14 @@ base, and all project work happens on `sophgo-tpu`.
 # workspace root = fork of antirez/ds4 (MIT)
 ds4.c, ds4.h, ds4_server.c, ds4_agent.c, ds4_kvstore.c ...
 tpu/
-  engine.cpp                 # implements ds4_engine / ds4_session
-  bmodel.cpp/.h              # load/run bmodel, logits
-  kv.cpp/.h                  # KV layout, int8/k8v4, payload save/load
-  pp.cpp/.h                  # 3-stage pipeline, device handoff
-  ngram.cpp/.h               # host/SSD n-gram gather
-  tokenizer_bridge.cpp       # optional bridge if ds4 tokenizer needs help
+  engine.c/.h                # engine/session policy and inspect summary
+  bmodel.c/.h                # the only libbmrt/libbmlib caller; runtime C ABI
+  bmodel_guard.cpp           # exception boundary around bmrt_get_bmodel_info
+  vendor/libsophon/          # pinned public headers + reference libbmrt/libbmlib
+  kv.cpp/.h                  # future: KV layout, int8/k8v4, payload save/load
+  pp.cpp/.h                  # future: pipeline stages, device handoff
+  ngram.cpp/.h               # future: host/SSD n-gram gather
+  tokenizer_bridge.cpp       # future: optional bridge if ds4 tokenizer needs help
 compiler/                    # Qwen4 converter patches for tpu-mlir
 eval/                        # KLD, tool suite, needle, perf (Python)
 third_party/                 # vendored Strata algorithm notes, not engine
@@ -880,7 +882,7 @@ From ds4 `docs/QWEN38_FLASH_NEXT.md`:
 ### Decisions
 
 1. **Serving base: ds4 B lane.** Fork `antirez/ds4` server/agent/kvstore (MIT); keep the C server.
-2. **Engine: internal TPU execution module behind the existing `ds4.h` ABI** (`tpu/engine.{h,c}`), C for the stub, C++ optional later. The public `ds4_engine`/`ds4_session` objects are not replaced. The module owns bmodel, KV, PP, sampling/logits staging, cancellation/progress, and payload body.
+2. **Engine: internal TPU execution module behind the existing `ds4.h` ABI** (`tpu/engine.{h,c}` plus the `tpu/bmodel.{h,c}` runtime layer). The public `ds4_engine`/`ds4_session` objects are not replaced. The module owns bmodel, KV, PP, sampling/logits staging, cancellation/progress, and payload body. The pre-hardware tree vendors libsophon and parses/loads a real bmodel; the executor is next.
 3. **No Python FastAPI as primary.** Python only for compiler and offline KLD/eval. Keep Python API as fallback only.
 4. **First scope: text-only Qwen4, resident experts, 8K → 128K → PP=3 256K/512K.** MTP and vision are off initially.
 5. **Compiler:** public TPU-MLIR + new Qwen4 converter; custom CPU ops as escape hatch.
@@ -912,7 +914,7 @@ This is the chosen plan. Sections 8–9 (compiler phases) still apply; the B lan
 | ID | Work | Done when | Effort |
 |---|---|---|---:|
 | **B0** | ds4 reference baseline | ds4 builds on CPU and CUDA; Qwen4 Q4_K `ds4-server` runs; chat/tool/SSE fixtures captured | 2 pw |
-| **B1** | Engine contract + deterministic stub | Internal `tpu/` stub returns host-tokenized Lorem ipsum via one-hot logits; `ds4-server` passes the OpenAI/tools/SSE suite; `make tpu` builds without GPU libs | 2 pw |
+| **B1** | Pre-hardware runtime + bmodel parse | Vendored `libbmrt`/`libbmlib` link into `ds4`/`ds4-server`; `--tpu --bmodel` parses and probes the device; `--inspect --tpu --bmodel` reports runtime/device/memory; invalid and no-device paths fail cleanly; the deterministic stub is removed | 2 pw |
 | **B2** | Tokenizer/chat/tool parity | ds4 Qwen4 tokenizer and rendered chat/tool text match HF 100%; stop/tool tokens correct | 3 pw |
 | **B3** | bmodel engine core v0 | `ds4_engine_open`, `ds4_session_create/sync/eval/sample/logits`, cancellation/progress; single-device text-only bmodel works | 6 pw |
 | **B4** | KV layout + payload I/O | KV reset, position tracking, `ds4_session_save_payload`/`load_payload`; ds4-kvstore prefix cache hits | 3 pw |
@@ -925,7 +927,9 @@ This is the chosen plan. Sections 8–9 (compiler phases) still apply; the B lan
 
 **B-lane serving/module total:** ~34–40 pw, on top of the compiler work (~30–40 pw). Overall to 512K remains ~75–85 pw with 3 engineers.
 
-**Reference note:** the local public reference snapshot does not contain LLM-TPU’s `cpp_demo_pp` pipeline-parallel demo. PP=3 is therefore a later validation item (B7), not a stub blocker; the internal ABI leaves room for stage-aware launch and handoff without changing `ds4.h`.
+**Reference note:** the local public reference snapshot does not contain LLM-TPU’s `cpp_demo_pp` pipeline-parallel demo. PP=3 is therefore a later validation item (B7), not a pre-hardware blocker; the internal ABI leaves room for stage-aware launch and handoff without changing `ds4.h`.
+
+**B-lane status:** B1 retired the deterministic stub. The current tree vendors the public libsophon runtime, parses and loads a real bmodel, probes the device, and reports an honest no-device or execution-not-implemented error. The next step is hardware load/execution, starting with B3.
 
 ### 22.2 Interface mapping
 
@@ -977,8 +981,9 @@ That is the shortest path to “real API server with tool calling.” Long conte
 |---|---|---|
 | 2026-12-27 | Use ds4 B lane as serving base | Complete OpenAI/Responses/Anthropic/tools/agent surface; MIT; Qwen4 support |
 | 2026-12-27 | Keep the public `ds4.h` ABI; add an internal `tpu/` execution module | Least intrusive: tokenizer/chat/checkpoint/payload stay in `ds4.c`; session structs stay private |
-| 2026-12-27 | C for the stub; C++ optional later behind the same C ABI | Honors the “no C++ in the core” rule and keeps the stub link-free; the bmodel core can compile as C++ if PP orchestration benefits |
-| 2026-12-27 | Distinct TPU payload/model-id namespace; stub payload is zero | B4’s real TPU KV can never collide with Metal/CUDA checkpoints, and the stub can never be accepted as valid KV |
+| 2026-12-27 | Retire the deterministic stub; vendor libsophon and parse a real bmodel | The final interface is `--tpu --bmodel`; a permanent test-only product mode would make it ambiguous. The pre-hardware tree proves the runtime is compiled, linked, and parses an artifact |
+| 2026-12-27 | One C++ exception guard behind `extern "C"` | libbmrt aborts on invalid bmodels; `tpu/bmodel_guard.cpp` converts that into an actionable C error without moving engine code to C++ |
+| 2026-12-27 | Distinct TPU payload/model-id namespace; pre-executor payload is zero | B4’s real TPU KV can never collide with Metal/CUDA checkpoints, and the current backend can never be accepted as valid KV |
 | 2026-12-27 | No Python FastAPI as primary | Avoid reimplementing ds4’s server; Python only for compiler/eval |
 | 2026-12-27 | Strata as reference, not base | Qwen4 QSA/PLE/HC/MTP and 3×16 GB memory proof |
 | 2026-12-27 | 35B fully resident; no expert streaming initially | 23.56 GiB Q4_K routed + KV fits 48 GB |

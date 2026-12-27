@@ -194,10 +194,7 @@ typedef struct {
     ds4_distributed_options distributed;
     ds4_tp_options tp;
     /* Sophgo TPU backend options (ignored by other backends). */
-    const char *bmodel_path;      /* future bmodel artifact; rejected until implemented */
-    bool tpu_stub;                /* explicit --tpu-stub selection */
-    const char *tpu_stub_text;    /* --tpu-stub-text override */
-    int tpu_stub_delay_ms;        /* diagnostic --tpu-stub-delay-ms, stub mode only */
+    const char *bmodel_path;      /* bmodel artifact; required unless --inspect */
 } ds4_engine_options;
 
 typedef struct {

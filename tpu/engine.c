@@ -1,45 +1,33 @@
-/* Deterministic TPU stub execution module.
+/* TPU execution skeleton.
  *
- * No device, runtime, or external model library is touched here.  The module
- * only needs a vocabulary size and a host-tokenized script; it then emits a
- * one-hot logit vector for the next script token, falling back to EOS after
- * the script is exhausted.  This is enough to exercise ds4's OpenAI chat,
- * Responses, Anthropic, SSE, tool-call, sampling and checkpoint paths before
- * the real bmodel executor exists.
+ * This module owns the engine/session lifetime and policy.  It parses a real
+ * bmodel and probes the device through tpu/bmodel.c, but never touches libbmrt
+ * headers or types directly.  Real prefill/decode, logits, and KV payload I/O
+ * are deferred to the hardware follow-up, so session entry points fail closed
+ * with a clear diagnostic.
  */
-
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200112L
-#endif
 
 #include "engine.h"
 
-#include <errno.h>
+#include "bmodel.h"
+
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-
-#define DS4_TPU_STUB_CHOSEN_LOGIT 1000.0f
 
 struct ds4_tpu_engine {
     ds4_tpu_engine_options opt;
-    char *stub_text;   /* owned copy of opt.stub_text */
+    char *bmodel_path;      /* owned copy for the summary */
     int n_vocab;
     int eos_id;
     int model_id;
-    bool stub;
+    int device_count;
+    bool bmodel_parsed;
+    ds4_tpu_bmodel_info bmodel_info;
+    ds4_tpu_bmodel_device *device;  /* present only when loaded on hardware */
 };
 
 struct ds4_tpu_session {
     ds4_tpu_engine *engine;
-    int *script;
-    int script_len;
-    int script_cap;
-    int cursor;        /* next script token index */
-    int pos;
-    bool script_set;
-    bool logits_valid;
-    float *logits;     /* n_vocab scratch */
 };
 
 static void tpu_set_err(char *err, size_t errlen, const char *msg) {
@@ -66,56 +54,73 @@ int ds4_tpu_engine_open(ds4_tpu_engine **out,
         tpu_set_err(err, errlen, "missing TPU engine options");
         return 1;
     }
-    if (opt->bmodel_path && opt->bmodel_path[0]) {
-        tpu_set_err(err, errlen,
-                    "TPU bmodel execution is not implemented; "
-                    "use --tpu-stub without --bmodel for the deterministic stub");
-        return 1;
-    }
-    if (!opt->stub) {
-        tpu_set_err(err, errlen,
-                    "TPU backend requires --tpu-stub until a bmodel executor is available");
-        return 1;
-    }
-    if (opt->stub_delay_ms < 0) {
-        tpu_set_err(err, errlen, "TPU stub delay must not be negative");
-        return 1;
-    }
-    if (opt->n_vocab <= 0) {
-        tpu_set_err(err, errlen, "TPU engine requires a positive vocabulary size");
-        return 1;
-    }
-    if (opt->eos_id < 0 || opt->eos_id >= opt->n_vocab) {
-        tpu_set_err(err, errlen, "TPU engine EOS token is outside the vocabulary");
+    if (!opt->inspect && (!opt->bmodel_path || !opt->bmodel_path[0])) {
+        tpu_set_err(err, errlen, "TPU backend requires --bmodel FILE");
         return 1;
     }
 
     ds4_tpu_engine *e = calloc(1, sizeof(*e));
     if (!e) {
-        tpu_set_err(err, errlen, "out of memory opening TPU engine");
+        tpu_set_err(err, errlen, "out of memory opening the TPU engine");
         return 1;
     }
     e->opt = *opt;
     e->n_vocab = opt->n_vocab;
     e->eos_id = opt->eos_id;
     e->model_id = opt->model_id;
-    e->stub = true;
-    const char *text = (opt->stub_text && opt->stub_text[0]) ?
-        opt->stub_text : DS4_TPU_DEFAULT_STUB_TEXT;
-    e->stub_text = tpu_strdup(text);
-    e->opt.stub_text = NULL;  /* not owned by the caller */
-    if (!e->stub_text) {
-        free(e);
-        tpu_set_err(err, errlen, "out of memory copying TPU stub text");
+    if (opt->bmodel_path && opt->bmodel_path[0]) {
+        e->bmodel_path = tpu_strdup(opt->bmodel_path);
+        if (!e->bmodel_path) {
+            ds4_tpu_engine_close(e);
+            tpu_set_err(err, errlen, "out of memory copying the bmodel path");
+            return 1;
+        }
+    }
+
+    if (ds4_tpu_bmodel_device_count(&e->device_count, err, errlen) != 0) {
+        ds4_tpu_engine_close(e);
         return 1;
     }
+
+    if (e->bmodel_path) {
+        if (ds4_tpu_bmodel_parse(e->bmodel_path, &e->bmodel_info,
+                                 err, errlen) != 0) {
+            ds4_tpu_engine_close(e);
+            return 1;
+        }
+        e->bmodel_parsed = true;
+    }
+
+    if (e->device_count > 0 && e->bmodel_parsed) {
+        if (ds4_tpu_bmodel_load(&e->device, e->bmodel_path, 0,
+                                err, errlen) != 0) {
+            ds4_tpu_engine_close(e);
+            return 1;
+        }
+    }
+
+    if (!opt->inspect) {
+        if (e->device_count == 0) {
+            tpu_set_err(err, errlen,
+                        "no Sophgo device found; install the driver and connect a supported device");
+        } else if (!e->bmodel_parsed) {
+            tpu_set_err(err, errlen, "TPU backend requires --bmodel FILE");
+        } else {
+            tpu_set_err(err, errlen,
+                        "bmodel parsed and loaded, but TPU execution is not implemented yet");
+        }
+        ds4_tpu_engine_close(e);
+        return 1;
+    }
+
     *out = e;
     return 0;
 }
 
 void ds4_tpu_engine_close(ds4_tpu_engine *e) {
     if (!e) return;
-    free(e->stub_text);
+    ds4_tpu_bmodel_free(e->device);
+    free(e->bmodel_path);
     free(e);
 }
 
@@ -131,157 +136,93 @@ int ds4_tpu_engine_eos(const ds4_tpu_engine *e) {
     return e ? e->eos_id : -1;
 }
 
-bool ds4_tpu_engine_is_stub(const ds4_tpu_engine *e) {
-    return e && e->stub;
-}
+void ds4_tpu_engine_summary(const ds4_tpu_engine *e) {
+    if (!e) return;
 
-const char *ds4_tpu_engine_stub_text(const ds4_tpu_engine *e) {
-    return e ? e->stub_text : NULL;
+    printf("\nTPU runtime: %s\n", ds4_tpu_bmodel_version());
+    if (e->device_count == 0) {
+        printf("TPU devices: 0 (no Sophgo device)\n");
+    } else {
+        printf("TPU devices: %d\n", e->device_count);
+    }
+
+    if (!e->bmodel_parsed) {
+        printf("TPU bmodel: not provided\n");
+        return;
+    }
+
+    printf("TPU bmodel: %s\n", e->bmodel_path);
+    printf("TPU bmodel memory: instruction=%llu variable_instruction=%llu "
+           "neuron=%llu coeff=%llu io=%llu\n",
+           (unsigned long long)e->bmodel_info.instruction_bytes,
+           (unsigned long long)e->bmodel_info.variable_instruction_bytes,
+           (unsigned long long)e->bmodel_info.neuron_bytes,
+           (unsigned long long)e->bmodel_info.coeff_bytes,
+           (unsigned long long)e->bmodel_info.io_bytes);
+
+    if (!e->device) {
+        printf("TPU nets: not loaded (no device)\n");
+        return;
+    }
+
+    const int nets = ds4_tpu_bmodel_net_count(e->device);
+    printf("TPU nets: %d\n", nets);
+    for (int i = 0; i < nets; i++) {
+        const char *name = ds4_tpu_bmodel_net_name(e->device, i);
+        printf("  [%d] %s\n", i, name ? name : "(unnamed)");
+    }
 }
 
 int ds4_tpu_session_create(ds4_tpu_session **out,
                            ds4_tpu_engine *e,
                            char *err, size_t errlen) {
-    if (!out || !e) {
-        tpu_set_err(err, errlen, "missing TPU session output or engine");
-        return 1;
-    }
-    *out = NULL;
-    ds4_tpu_session *s = calloc(1, sizeof(*s));
-    if (!s) {
-        tpu_set_err(err, errlen, "out of memory creating TPU session");
-        return 1;
-    }
-    s->engine = e;
-    s->logits = malloc((size_t)e->n_vocab * sizeof(float));
-    if (!s->logits) {
-        free(s);
-        tpu_set_err(err, errlen, "out of memory allocating TPU logits");
-        return 1;
-    }
-    *out = s;
-    return 0;
+    (void)e;
+    if (out) *out = NULL;
+    tpu_set_err(err, errlen, "TPU execution is not implemented yet");
+    return 1;
 }
 
 void ds4_tpu_session_free(ds4_tpu_session *s) {
-    if (!s) return;
-    free(s->script);
-    free(s->logits);
-    free(s);
+    (void)s;
 }
 
 void ds4_tpu_session_reset(ds4_tpu_session *s) {
-    if (!s) return;
-    s->cursor = 0;
-    s->pos = 0;
-    s->logits_valid = false;
-}
-
-int ds4_tpu_session_set_script(ds4_tpu_session *s,
-                               const int *tokens, int n,
-                               char *err, size_t errlen) {
-    if (!s) {
-        tpu_set_err(err, errlen, "missing TPU session");
-        return 1;
-    }
-    if (n < 0 || (n > 0 && !tokens)) {
-        tpu_set_err(err, errlen, "invalid TPU stub script");
-        return 1;
-    }
-    if (n > s->script_cap) {
-        int cap = s->script_cap ? s->script_cap : 64;
-        while (cap < n) cap *= 2;
-        int *grown = realloc(s->script, (size_t)cap * sizeof(int));
-        if (!grown) {
-            tpu_set_err(err, errlen, "out of memory storing TPU stub script");
-            return 1;
-        }
-        s->script = grown;
-        s->script_cap = cap;
-    }
-    if (n > 0) memcpy(s->script, tokens, (size_t)n * sizeof(int));
-    s->script_len = n;
-    s->cursor = 0;
-    s->script_set = true;
-    return 0;
-}
-
-static int tpu_fill_logits(ds4_tpu_session *s, int token,
-                           float *logits, int logits_cap,
-                           char *err, size_t errlen) {
-    if (!s || !s->engine) {
-        tpu_set_err(err, errlen, "missing TPU session or engine");
-        return 1;
-    }
-    if (!logits || logits_cap < s->engine->n_vocab) {
-        tpu_set_err(err, errlen, "TPU logits buffer is too small");
-        return 1;
-    }
-    if (token < 0 || token >= s->engine->n_vocab) {
-        tpu_set_err(err, errlen, "TPU logits token is outside the vocabulary");
-        return 1;
-    }
-    memset(s->logits, 0, (size_t)s->engine->n_vocab * sizeof(float));
-    s->logits[token] = DS4_TPU_STUB_CHOSEN_LOGIT;
-    memcpy(logits, s->logits, (size_t)s->engine->n_vocab * sizeof(float));
-    s->logits_valid = true;
-    ds4_tpu_stub_delay(s->engine);
-    return 0;
+    (void)s;
 }
 
 int ds4_tpu_session_sync(ds4_tpu_session *s, int pos,
                          float *logits, int logits_cap,
                          char *err, size_t errlen) {
-    if (!s) {
-        tpu_set_err(err, errlen, "missing TPU session");
-        return 1;
-    }
-    if (pos < 0) {
-        tpu_set_err(err, errlen, "invalid TPU session position");
-        return 1;
-    }
-    s->pos = pos;
-    s->cursor = 0;
-    /* The stub always restarts its script at the beginning of a new
-     * completion.  If no script was installed, the completion is EOS. */
-    const int token = (s->script_set && s->script_len > 0) ?
-        s->script[0] : s->engine->eos_id;
-    return tpu_fill_logits(s, token, logits, logits_cap, err, errlen);
+    (void)s;
+    (void)pos;
+    (void)logits;
+    (void)logits_cap;
+    tpu_set_err(err, errlen, "TPU execution is not implemented yet");
+    return 1;
 }
 
 int ds4_tpu_session_eval(ds4_tpu_session *s, int token,
                          float *logits, int logits_cap,
                          char *err, size_t errlen) {
-    if (!s) {
-        tpu_set_err(err, errlen, "missing TPU session");
-        return 1;
-    }
-    if (!s->logits_valid) {
-        tpu_set_err(err, errlen, "TPU session must be synced before eval");
-        return 1;
-    }
-    if (s->pos + 1 >= s->engine->opt.ctx_size && s->engine->opt.ctx_size > 0) {
-        tpu_set_err(err, errlen, "TPU context is full");
-        return 1;
-    }
+    (void)s;
     (void)token;
-    s->cursor++;
-    s->pos++;
-    const int next = (s->script_set && s->cursor < s->script_len) ?
-        s->script[s->cursor] : s->engine->eos_id;
-    return tpu_fill_logits(s, next, logits, logits_cap, err, errlen);
+    (void)logits;
+    (void)logits_cap;
+    tpu_set_err(err, errlen, "TPU execution is not implemented yet");
+    return 1;
 }
 
 int ds4_tpu_session_copy_logits(const ds4_tpu_session *s,
                                 float *out, int cap) {
-    if (!s || !out || !s->logits_valid || !s->engine) return 1;
-    if (cap < s->engine->n_vocab) return 1;
-    memcpy(out, s->logits, (size_t)s->engine->n_vocab * sizeof(float));
-    return 0;
+    (void)s;
+    (void)out;
+    (void)cap;
+    return 1;
 }
 
 int ds4_tpu_session_pos(const ds4_tpu_session *s) {
-    return s ? s->pos : 0;
+    (void)s;
+    return 0;
 }
 
 uint64_t ds4_tpu_session_payload_bytes(const ds4_tpu_session *s) {
@@ -293,8 +234,7 @@ int ds4_tpu_session_save_payload(ds4_tpu_session *s, FILE *fp,
                                  char *err, size_t errlen) {
     (void)s;
     (void)fp;
-    tpu_set_err(err, errlen,
-                "TPU stub has no serializable KV payload");
+    tpu_set_err(err, errlen, "TPU has no serializable KV payload yet");
     return 1;
 }
 
@@ -304,17 +244,6 @@ int ds4_tpu_session_load_payload(ds4_tpu_session *s, FILE *fp,
     (void)s;
     (void)fp;
     (void)payload_bytes;
-    tpu_set_err(err, errlen,
-                "TPU stub has no serializable KV payload");
+    tpu_set_err(err, errlen, "TPU has no serializable KV payload yet");
     return 1;
-}
-
-void ds4_tpu_stub_delay(const ds4_tpu_engine *e) {
-    if (!e || e->opt.stub_delay_ms <= 0) return;
-    struct timespec ts;
-    ts.tv_sec = e->opt.stub_delay_ms / 1000;
-    ts.tv_nsec = (long)(e->opt.stub_delay_ms % 1000) * 1000000L;
-    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
-        /* keep sleeping the remainder */
-    }
 }

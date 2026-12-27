@@ -140,5 +140,5 @@ __pycache__/
 # Local-only reference material (not part of the fork)
 /reference/
 
-# TPU stub test binary
-/tests/test_tpu_stub
+# TPU runtime test binary
+/tests/test_tpu_bmodel

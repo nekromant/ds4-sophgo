@@ -1,4 +1,4 @@
-# Sophgo TPU execution module (stub)
+# Sophgo TPU execution module
 
 This directory is the internal TPU execution seam behind the existing public
 `ds4.h` engine/session ABI. It is **not** a replacement adapter: `ds4_engine`
@@ -6,19 +6,24 @@ and `ds4_session` remain owned by `ds4.c`. A `DS4_BACKEND_TPU` branch dispatches
 execution into this module while the host keeps the Qwen4 tokenizer, chat/tool
 rendering, sampling, stop tokens, checkpoint bookkeeping, and KV-store framing.
 
-The current implementation is a deterministic stub. It does not link
-`libbmrt`/`libsophon`, does not load a bmodel, and does not touch a device.
-It exists so the OpenAI Chat, Responses, Anthropic, SSE, tool-call, reasoning,
-session, and checkpoint paths can run end-to-end before the real bmodel core
-lands.
+This change is the pre-hardware skeleton. It links the vendored libsophon
+runtime, parses a real bmodel, probes the device, and loads/enumerates nets
+when a device exists. Real prefill/decode, logits, KV state, and payload I/O
+are deferred until the bmodel executor lands, so session entry points fail
+closed with a clear diagnostic.
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `tpu/engine.h` | Narrow C ABI and opaque `ds4_tpu_engine` / `ds4_tpu_session` handles |
-| `tpu/engine.c` | Deterministic stub: script storage, one-hot logits, EOS fallback, diagnostic delay |
-| `tests/test_tpu_stub.c` | Standalone module test (no ds4 internals, device, or weights) |
+| `tpu/engine.c` | Engine/session policy: validate, parse, probe, load/enumerate, summary |
+| `tpu/bmodel.h` | Internal runtime C ABI; no bmrt types leak to the engine/host |
+| `tpu/bmodel.c` | The only file that calls libbmrt/libbmlib (version, device, parse, load, nets) |
+| `tpu/bmodel_guard.cpp` | `extern "C"` `try`/`catch` around `bmrt_get_bmodel_info` |
+| `tpu/vendor/libsophon/` | Pinned public headers, reference libraries, Apache-2.0 license, provenance |
+| `tests/test_tpu_bmodel.c` | Direct runtime test (version/device/parse/failure) |
+| `tests/test_tpu_bmodel_cli.py` | Inspect, truncated-bmodel, and no-device CLI/server tests |
 
 ## Internal ABI
 
@@ -34,122 +39,104 @@ typedef struct {
     uint32_t prefill_chunk;
     int eos_id;
     int model_id;
-    const char *bmodel_path;   /* reserved; rejected until implemented */
-    bool stub;
-    const char *stub_text;
-    int stub_delay_ms;
+    const char *bmodel_path;   /* required unless inspect */
+    bool inspect;              /* parse/probe only; report instead of serving */
 } ds4_tpu_engine_options;
 ```
 
-The module owns no tokenizer. On each `ds4_session_sync`, the host renders the
-configured stub text with `ds4_tokenize_rendered_chat` and installs the token
-IDs through `ds4_tpu_session_set_script`. The module resets its script cursor on
-sync and emits logits for the **first completion token**. Each
-`ds4_tpu_session_eval` consumes one sampled token and emits logits for the next
-script token, then EOS once the script is exhausted. This preserves ds4’s
-sync/eval contract and avoids a dummy pre-token.
+`ds4_tpu_engine_open` order:
 
-Logits are one-hot: the chosen token is `1000.0`, all others `0.0`, so sampling
-is deterministic even at positive temperature. Special tokens such as
-`<tool_call>` and ` thinking` work because they are produced by the host
-renderer, not a second tokenizer.
+1. Reject normal startup without `--bmodel`.
+2. Parse the bmodel with `bmrt_get_bmodel_info`. Invalid files fail first.
+3. Query `bm_dev_getcount`. A missing driver/device is a clean zero.
+4. If a device exists, `bm_dev_request`, `bmrt_create_ex`, `bmrt_load_bmodel`,
+   and enumerate nets with `bmrt_get_network_number` / `bmrt_get_network_name`.
+5. Normal mode then fails with “no Sophgo device” or “execution is not
+   implemented yet”. Inspect mode succeeds and prints the summary.
 
-## Stub behavior
+The runtime layer (`bmodel.c`) owns every libbmrt/libbmlib call. `engine.c`
+includes only `bmodel.h`, so a future tpuv7 runtime can replace the
+implementation without touching the engine or the public `ds4.h` contract.
 
-- Default completion: a single ASCII Lorem ipsum sentence.
-- `--tpu-stub-text TEXT` overrides the script.
-- `--tpu-stub-delay-ms N` sleeps between steps for deterministic cancellation,
-  SSE keepalive, and timeout tests. It is accepted only with `--tpu-stub`.
-- `ds4_tpu_session_payload_bytes` returns zero. The stub writes no disk KV, so
-  `ds4_kvstore` skips it and cannot produce a fake cache hit.
-- `save_payload` / `load_payload` return a clear “no serializable KV payload”
-  error if reached.
-- Capabilities are honest: no vision, no MTP, no tensor parallelism, no
-  distributed execution, no SSD streaming. `routed_quant_bits = 4`,
-  `has_output_head = true`, `prefill_cap = ctx`.
+`libbmrt` throws a C++ `std::runtime_error` for missing, empty, garbage, and
+truncated bmodels. `bmodel_guard.cpp` is the only C++ translation unit and
+exists solely to convert that abort into an `invalid bmodel` C error. The rest
+of the module stays C.
+
+## Public surface
+
+```sh
+# Normal mode requires both artifacts
+./ds4 -m qwen4.gguf --tpu --bmodel model.bmodel -p "hello" --temp 0
+./ds4-server -m qwen4.gguf --tpu --bmodel model.bmodel
+
+# Hardware-free diagnostics
+./ds4 -m qwen4.gguf --inspect --tpu
+./ds4 -m qwen4.gguf --inspect --tpu --bmodel model.bmodel
+```
+
+`--inspect --tpu --bmodel FILE` prints the GGUF summary, libbmrt version,
+device count, bmodel memory sizes, and (with a device) the net list. It exits 0
+when the artifact parses and nonzero for an invalid artifact. It never runs
+inference or allocates session KV.
+
+The removed stub flags (`--tpu-stub`, `--tpu-stub-text`,
+`--tpu-stub-delay-ms`) are rejected as unknown options. `--tpu` without
+`--bmodel` fails unless `--inspect` is used; `--bmodel` without `--tpu` fails.
+
+## Behavior
+
+- Session create, sync, eval, copy-logits, save-payload, and load-payload fail
+  with a clear error. The payload size is zero, so `ds4_kvstore` skips TPU
+  state and cannot report a fake cache hit.
+- Capabilities stay honest: text-only, no vision, no MTP, no tensor
+  parallelism, no distributed execution, no SSD streaming. `routed_quant_bits
+  = 4` and `has_output_head = true` remain model-contract placeholders, not
+  evidence of a working executor.
+- The host still owns tokenization and chat/tool rendering; the bmodel does
+  not carry ds4’s tokenizer.
 
 ## Build
-
-`make tpu` compiles `ds4.c` as a non-graph object with
-`-DDS4_NO_GPU -DDS4_ENABLE_TPU`, links `tpu/engine.o`, and produces
-`./ds4` and `./ds4-server` without CUDA/Metal/ROCm or libbmrt.
 
 ```sh
 make tpu
 ```
 
-Existing targets are untouched:
-
-```sh
-make          # platform default (Metal on macOS, CUDA/ROCm on Linux)
-make cpu      # CPU-only frontends
-```
-
-`DS4_ENABLE_TPU` is absent from both, so the TPU module is not compiled into
-those binaries.
-
-## Run
-
-The TPU server still takes the Qwen4 GGUF for configuration, vocabulary, chat
-and tool syntax, stop tokens, and model aliases. The bmodel is a second,
-future artifact. The stub uses only the GGUF metadata.
-
-```sh
-./ds4-server -m qwen4.gguf --tpu --tpu-stub
-```
-
-Override the stub text for a tool-call contract test:
-
-```sh
-./ds4-server -m qwen4.gguf --tpu --tpu-stub \
-  --tpu-stub-text '<tool_call>{"name":"get_weather","arguments":{"city":"Paris"}}</tool_call>'
-```
-
-Diagnostic delay for cancellation/SSE tests:
-
-```sh
-./ds4-server -m qwen4.gguf --tpu --tpu-stub --tpu-stub-delay-ms 50
-```
-
-Greedy CLI generation is routed through the session path so
-`ds4_engine_generate_argmax` never falls back to CPU compute:
-
-```sh
-./ds4 -m qwen4.gguf --tpu --tpu-stub -p "hello" --temperature 0
-```
+This is Linux-only on x86-64 or aarch64. It compiles `ds4.c` with
+`-DDS4_NO_GPU -DDS4_ENABLE_TPU`, compiles `tpu/bmodel_guard.cpp` with `$(CXX)`,
+and links `tpu/engine.o`, `tpu/bmodel.o`, and `tpu/bmodel_guard.o` against the
+vendored `libbmrt`/`libbmlib` with an `$ORIGIN` rpath and `-lstdc++`. No system
+libsophon, CUDA, Metal, ROCm, or device is required. `make` and `make cpu` do
+not compile the TPU objects or define `DS4_ENABLE_TPU`.
 
 ## Tests
 
 ```sh
-make test-tpu-stub
+export DS4_TPU_TEST_GGUF=gguf/Qwen4-35B-A3B-Q4_K-Routed-BF16.sparse.gguf
+export DS4_TPU_TEST_BMODEL=/path/to/valid.bmodel
+export DS4_TPU_TEST_TRUNCATED_BMODEL=/path/to/truncated.bmodel
+make test-tpu-link
+make test-tpu-bmodel
 ```
 
-The standalone test opens a synthetic vocabulary, installs a script, checks
-that the first completion token comes from sync, advances through eval, checks
-EOS fallback, verifies determinism, and exercises the closed failure modes.
-`make test` is unchanged.
+The suite skips artifact tests when the environment paths are absent. The
+truncated 285 MB Qwen2 fixture must produce a clean invalid-bmodel error, not
+an abort or core dump. HTTP/API/SSE/tool tests that require generated tokens
+are skipped until a device and the bmodel executor exist.
 
-## Failure behavior
+## Hardware prerequisites
 
-- `--tpu --bmodel FILE` fails with “bmodel execution is not implemented”.
-- `--tpu` without `--tpu-stub` fails until a working bmodel executor exists.
-- `--tpu-stub-delay-ms` outside stub mode fails.
-- `--tpu` with `--ssd-streaming`, `--tensor-parallel`, distributed options, or
-  `--gpu-vram` fails with an error naming the unsupported option.
-- Image-bearing requests receive the existing text-only unsupported-modality
-  error because `has_vision` is false; no vision encoder is invoked.
+- Sophgo kernel driver/firmware and a supported PCIe or SoC host.
+- A bmodel built for the target device.
+- On the first hardware run, validate `bm_net_info_t` ABI details, device
+  load, and net enumeration before mapping net names/shapes to ds4’s Qwen4
+  layer contract.
 
 ## Limitations / follow-ups
 
-- Real bmodel loading and execution are deferred.
+- Real bmodel load/execute is the next change; this module stops after load
+  and net enumeration.
 - PP=3, int8 KV, expert streaming, vision, MTP, speculative decoding, tensor
-  parallelism, and distributed inference are out of scope for the stub.
-- The stub KV payload is zero. The real TPU payload and a distinct TPU
-  model-id bit are reserved for B4 so TPU state cannot be confused with
-  Metal/CUDA/CPU checkpoints.
-- A sparse/tokenizer-only Qwen4 GGUF fixture is generated by
-  `tests/make_sparse_qwen4_gguf.py` (or `make qwen4-sparse-fixture`). It keeps
-  the real metadata/tokenizer prefix and a sparse tensor body, so CI does not
-  need the 61.7 GiB file. A local full Qwen4 GGUF also works.
-- C is used for the stub; the real bmodel core may be compiled as C++ later
-  behind the same `extern "C"` ABI.
+  parallelism, and distributed inference remain out of scope.
+- The TPU payload and a distinct TPU model-id bit are reserved for the executor
+  so TPU state cannot be confused with Metal/CUDA/CPU checkpoints.

@@ -41690,8 +41690,8 @@ ds4_context_memory ds4_context_memory_estimate_with_prefill_mode(
     ds4_context_memory m = {0};
     uint32_t ctx = ctx_size > 0 ? (uint32_t)ctx_size : 1u;
     if (backend == DS4_BACKEND_TPU) {
-        /* Host logits + sample probabilities + checkpoint tokens + stub
-         * bookkeeping; the TPU stub holds no device KV state. */
+        /* Host logits + sample probabilities + checkpoint tokens; the
+         * pre-executor TPU backend holds no device KV state. */
         m.prefill_cap = ctx;
         m.raw_cap = 0;
         m.comp_cap = 0;
@@ -64237,8 +64237,9 @@ ds4_context_memory ds4_context_memory_estimate_with_prefill_mode(
     ds4_context_memory m = {0};
     uint32_t ctx = ctx_size > 0 ? (uint32_t)ctx_size : 1u;
     if (backend == DS4_BACKEND_TPU) {
-        /* The stub allocates only host logits, sample probabilities, the
-         * checkpoint token vector and small stub bookkeeping. */
+        /* The pre-executor TPU backend allocates only host logits, sample
+         * probabilities, the checkpoint token vector and small host
+         * bookkeeping. */
         m.prefill_cap = ctx;
         m.raw_cap = 0;
         m.comp_cap = 0;
@@ -67543,7 +67544,8 @@ static uint64_t mistral5_payload_tensor_bytes(uint32_t rows);
 
 uint64_t ds4_session_payload_bytes(ds4_session *s) {
     if (s && s->engine && s->engine->backend == DS4_BACKEND_TPU) {
-        /* The stub stores no device KV; disk caching stays disabled. */
+        /* The pre-executor TPU backend stores no device KV; disk caching
+         * stays disabled. */
         return 0;
     }
     if (s && !s->distributed && ds4_session_is_qwen4(s)) {
@@ -67662,7 +67664,7 @@ int ds4_session_stage_payload(ds4_session *s, ds4_session_payload_file *out,
     }
     if (s->engine && s->engine->backend == DS4_BACKEND_TPU) {
         payload_set_err(err, errlen,
-                        "TPU stub has no serializable KV payload");
+                        "TPU has no serializable KV payload yet");
         return 1;
     }
     char tmpl[] = "/tmp/ds4-session-payload.XXXXXX";
@@ -68277,7 +68279,7 @@ int ds4_session_save_payload(ds4_session *s, FILE *fp, char *err, size_t errlen)
     }
     if (s->engine && s->engine->backend == DS4_BACKEND_TPU) {
         payload_set_err(err, errlen,
-                        "TPU stub has no serializable KV payload");
+                        "TPU has no serializable KV payload yet");
         return 1;
     }
     if (ds4_model_is_mistral5()) {
@@ -68633,7 +68635,7 @@ int ds4_session_load_payload(ds4_session *s, FILE *fp, uint64_t payload_bytes, c
     }
     if (s->engine && s->engine->backend == DS4_BACKEND_TPU) {
         payload_set_err(err, errlen,
-                        "TPU stub has no serializable KV payload");
+                        "TPU has no serializable KV payload yet");
         return 1;
     }
     if (s->distributed) {
@@ -79552,19 +79554,9 @@ static int ds4_engine_open_internal(ds4_engine **out,
                 "ds4: TPU backend is not compiled in; build with make tpu\n");
         return 1;
 #else
-        if (opt->bmodel_path && opt->bmodel_path[0]) {
-            fprintf(stderr,
-                    "ds4: TPU bmodel execution is not implemented; "
-                    "use --tpu-stub without --bmodel for the deterministic stub\n");
-            return 1;
-        }
-        if (!opt->tpu_stub) {
-            fprintf(stderr,
-                    "ds4: TPU backend requires --tpu-stub until a bmodel executor is available\n");
-            return 1;
-        }
-        if (opt->tpu_stub_delay_ms < 0) {
-            fprintf(stderr, "ds4: --tpu-stub-delay-ms must not be negative\n");
+        if (!opt->inspect_only &&
+            (!opt->bmodel_path || !opt->bmodel_path[0])) {
+            fprintf(stderr, "ds4: TPU backend requires --bmodel FILE\n");
             return 1;
         }
         if (opt->ssd_streaming || opt->tp.role != DS4_TP_NONE ||
@@ -79713,6 +79705,35 @@ static int ds4_engine_open_internal(ds4_engine **out,
     /* V4.1's model views are read-only to the GPU: untracked by default */
     if (e->backend == DS4_BACKEND_METAL)
         ds4_gpu_set_model_untracked_default(DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_DEEPSEEK41);
+#endif
+#ifdef DS4_ENABLE_TPU
+    /* Open the internal TPU module as soon as the model shape is known.
+     * Inspect mode parses/probes and continues to a summary; normal mode gets
+     * here only with --bmodel and fails closed in the engine.  Keeping this
+     * before weights/graph setup avoids half-loading a backend that cannot
+     * execute yet. */
+    if (e->backend == DS4_BACKEND_TPU) {
+        ds4_tpu_engine_options tpu_opt;
+        memset(&tpu_opt, 0, sizeof(tpu_opt));
+        tpu_opt.n_vocab = e->vocab.n_vocab;
+        tpu_opt.n_layers = (int)DS4_N_LAYER;
+        tpu_opt.n_embd = (int)DS4_N_EMBD;
+        tpu_opt.ctx_size = opt->context_size;
+        tpu_opt.prefill_chunk = e->prefill_chunk;
+        tpu_opt.eos_id = e->vocab.eos_id;
+        tpu_opt.model_id = (int)DS4_MODEL_VARIANT | 0x100;
+        tpu_opt.bmodel_path = opt->bmodel_path;
+        tpu_opt.inspect = opt->inspect_only;
+        char tpu_err[512] = "";
+        if (ds4_tpu_engine_open(&e->tpu_engine, &tpu_opt,
+                                tpu_err, sizeof(tpu_err)) != 0) {
+            fprintf(stderr, "ds4: %s\n",
+                    tpu_err[0] ? tpu_err : "failed to open the TPU engine");
+            ds4_engine_close(e);
+            *out = NULL;
+            return 1;
+        }
+    }
 #endif
     /* A sampled Qwen4 reply must use the same target distribution with MTP. */
     if (DS4_MODEL_VARIANT == DS4_VARIANT_QWEN4_35B && e->glm_mtp)
@@ -80214,39 +80235,6 @@ static int ds4_engine_open_internal(ds4_engine **out,
     } else if (!opt->inspect_only) {
         vocab_load(&e->vocab, &e->model);
     }
-#ifdef DS4_ENABLE_TPU
-    /* Open the internal TPU execution module after the host vocabulary is
-     * available and before any graph/weight setup.  The stub needs only the
-     * GGUF config/vocab metadata; it does not upload weights. */
-    if (e->backend == DS4_BACKEND_TPU && !opt->inspect_only) {
-        ds4_tpu_engine_options tpu_opt;
-        memset(&tpu_opt, 0, sizeof(tpu_opt));
-        tpu_opt.n_vocab = e->vocab.n_vocab;
-        tpu_opt.n_layers = (int)DS4_N_LAYER;
-        tpu_opt.n_embd = (int)DS4_N_EMBD;
-        tpu_opt.ctx_size = opt->context_size;
-        tpu_opt.prefill_chunk = e->prefill_chunk;
-        tpu_opt.eos_id = e->vocab.eos_id;
-        tpu_opt.model_id = (int)DS4_MODEL_VARIANT | 0x100;
-        tpu_opt.bmodel_path = opt->bmodel_path;
-        tpu_opt.stub = opt->tpu_stub;
-        tpu_opt.stub_text = opt->tpu_stub_text;
-        tpu_opt.stub_delay_ms = opt->tpu_stub_delay_ms;
-        char tpu_err[256] = "";
-        if (ds4_tpu_engine_open(&e->tpu_engine, &tpu_opt,
-                                tpu_err, sizeof(tpu_err)) != 0) {
-            fprintf(stderr, "ds4: %s\n",
-                    tpu_err[0] ? tpu_err : "failed to open the TPU engine");
-            ds4_engine_close(e);
-            *out = NULL;
-            return 1;
-        }
-        fprintf(stderr,
-                "ds4: TPU stub engine ready (vocab=%d, layers=%d, ctx=%d, delay=%dms)\n",
-                tpu_opt.n_vocab, tpu_opt.n_layers, tpu_opt.ctx_size,
-                tpu_opt.stub_delay_ms);
-    }
-#endif
     if (e->vision_kind == DS4_VISION_QWEN4 && !opt->inspect_only) {
         e->vision_start_token = vocab_lookup(&e->vocab, "<|vision_start|>");
         e->vision_image_token = vocab_lookup(&e->vocab, "<|image_pad|>");
@@ -81144,6 +81132,9 @@ void ds4_engine_summary(ds4_engine *e) {
                    e->dspark_weights.metadata_errors);
         }
     }
+#ifdef DS4_ENABLE_TPU
+    if (e->backend == DS4_BACKEND_TPU) ds4_tpu_engine_summary(e->tpu_engine);
+#endif
 }
 
 int ds4_engine_vocab_size(ds4_engine *e) {
@@ -85484,16 +85475,6 @@ static int ds4_session_sync_internal(ds4_session *s, const ds4_tokens *prompt, c
             snprintf(err, errlen, "interrupted");
             return DS4_SESSION_SYNC_INTERRUPTED;
         }
-        /* The host owns the tokenizer.  Render the configured stub text with
-         * the ordinary Qwen4 renderer so special tokens such as <tool_call>
-         * and thinking markers are recognized exactly as for other backends. */
-        ds4_tokens script = {0};
-        const char *stub_text = ds4_tpu_engine_stub_text(e->tpu_engine);
-        ds4_tokenize_rendered_chat(e, stub_text ? stub_text : "", &script);
-        const int script_rc = ds4_tpu_session_set_script(
-                s->tpu_session, script.v, script.len, err, errlen);
-        ds4_tokens_free(&script);
-        if (script_rc != 0) return 1;
         if (ds4_session_cancelled(s)) {
             snprintf(err, errlen, "interrupted");
             return DS4_SESSION_SYNC_INTERRUPTED;

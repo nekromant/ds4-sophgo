@@ -16123,13 +16123,6 @@ static server_config parse_options(int argc, char **argv) {
             c.engine.backend = DS4_BACKEND_CPU;
         } else if (!strcmp(arg, "--tpu")) {
             c.engine.backend = DS4_BACKEND_TPU;
-        } else if (!strcmp(arg, "--tpu-stub")) {
-            c.engine.tpu_stub = true;
-        } else if (!strcmp(arg, "--tpu-stub-text")) {
-            c.engine.tpu_stub_text = need_arg(&i, argc, argv, arg);
-        } else if (!strcmp(arg, "--tpu-stub-delay-ms")) {
-            c.engine.tpu_stub_delay_ms =
-                parse_nonneg_int_arg(need_arg(&i, argc, argv, arg), arg);
         } else if (!strcmp(arg, "--bmodel")) {
             c.engine.bmodel_path = need_arg(&i, argc, argv, arg);
         } else {
@@ -16176,15 +16169,9 @@ static server_config parse_options(int argc, char **argv) {
         exit(2);
     }
     if (c.engine.backend == DS4_BACKEND_TPU) {
-        if (c.engine.bmodel_path && c.engine.bmodel_path[0]) {
+        if (!c.engine.bmodel_path || !c.engine.bmodel_path[0]) {
             server_log(DS4_LOG_DEFAULT,
-                       "ds4-server: TPU bmodel execution is not implemented; "
-                       "use --tpu-stub without --bmodel");
-            exit(2);
-        }
-        if (!c.engine.tpu_stub) {
-            server_log(DS4_LOG_DEFAULT,
-                       "ds4-server: --tpu requires --tpu-stub until a bmodel executor is available");
+                       "ds4-server: TPU backend requires --bmodel FILE");
             exit(2);
         }
         if (c.engine.ssd_streaming || c.engine.tp.role != DS4_TP_NONE ||
@@ -16196,15 +16183,8 @@ static server_config parse_options(int argc, char **argv) {
                        "--tensor-parallel, distributed execution, or --gpu-vram");
             exit(2);
         }
-    } else if (c.engine.bmodel_path || c.engine.tpu_stub ||
-               c.engine.tpu_stub_text || c.engine.tpu_stub_delay_ms != 0) {
-        server_log(DS4_LOG_DEFAULT,
-                   "ds4-server: --bmodel and --tpu-* options require --tpu");
-        exit(2);
-    }
-    if (c.engine.tpu_stub_delay_ms != 0 && !c.engine.tpu_stub) {
-        server_log(DS4_LOG_DEFAULT,
-                   "ds4-server: --tpu-stub-delay-ms is only supported with --tpu-stub");
+    } else if (c.engine.bmodel_path) {
+        server_log(DS4_LOG_DEFAULT, "ds4-server: --bmodel requires --tpu");
         exit(2);
     }
     return c;

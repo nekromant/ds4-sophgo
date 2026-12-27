@@ -173,10 +173,7 @@ static void print_model_runtime(FILE *fp, const help_colors *c,
     }
 #endif
     if (tool == DS4_HELP_DS4 || tool == DS4_HELP_SERVER) {
-        opt(fp, c, "--tpu-stub", "TPU: use the deterministic Lorem ipsum stub (required until bmodel execution exists).");
-        opt(fp, c, "--tpu-stub-text TEXT", "TPU stub: host-tokenized completion text. Default: one Lorem ipsum sentence.");
-        opt(fp, c, "--tpu-stub-delay-ms N", "TPU stub: delay between steps for cancellation/SSE tests.");
-        opt(fp, c, "--bmodel FILE", "TPU: bmodel artifact (reserved; rejected until the executor is implemented).");
+        opt(fp, c, "--bmodel FILE", "TPU: bmodel artifact. Required for --tpu unless --inspect is used.");
     }
     if (tool != DS4_HELP_BENCH) {
         opt(fp, c, "-c, --ctx N", "Allocated context tokens.");
@@ -303,7 +300,7 @@ static void print_cli_specific(FILE *fp, const help_colors *c, bool full) {
 
 static void print_cli_diagnostics(FILE *fp, const help_colors *c) {
     title(fp, c, "Diagnostics And Data Collection");
-    opt(fp, c, "--inspect", "Load the model and print a summary only.");
+    opt(fp, c, "--inspect", "Load the model and print a summary only. With --tpu, also report libbmrt, devices, and bmodel memory.");
     opt(fp, c, "--dump-tokens", "Print the exact CLI prompt token stream, then exit. Use --raw for literal text.");
     opt(fp, c, "--dump-logits FILE", "Write full next-token logits as JSON.");
     opt(fp, c, "--dump-logprobs FILE", "Write greedy continuation top-logprobs as JSON.");

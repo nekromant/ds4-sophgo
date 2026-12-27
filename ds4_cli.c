@@ -2273,13 +2273,6 @@ static cli_config parse_options(int argc, char **argv) {
 #endif
         } else if (!strcmp(arg, "--tpu")) {
             c.engine.backend = DS4_BACKEND_TPU;
-        } else if (!strcmp(arg, "--tpu-stub")) {
-            c.engine.tpu_stub = true;
-        } else if (!strcmp(arg, "--tpu-stub-text")) {
-            c.engine.tpu_stub_text = need_arg(&i, argc, argv, arg);
-        } else if (!strcmp(arg, "--tpu-stub-delay-ms")) {
-            c.engine.tpu_stub_delay_ms =
-                parse_nonnegative_int(need_arg(&i, argc, argv, arg), arg);
         } else if (!strcmp(arg, "--bmodel")) {
             c.engine.bmodel_path = need_arg(&i, argc, argv, arg);
         } else if (!strcmp(arg, "--gpu-vram")) {
@@ -2427,15 +2420,9 @@ static cli_config parse_options(int argc, char **argv) {
         exit(2);
     }
     if (c.engine.backend == DS4_BACKEND_TPU) {
-        if (c.engine.bmodel_path && c.engine.bmodel_path[0]) {
-            fprintf(stderr,
-                    "ds4: TPU bmodel execution is not implemented; "
-                    "use --tpu-stub without --bmodel\n");
-            exit(2);
-        }
-        if (!c.engine.tpu_stub) {
-            fprintf(stderr,
-                    "ds4: --tpu requires --tpu-stub until a bmodel executor is available\n");
+        if (!c.inspect &&
+            (!c.engine.bmodel_path || !c.engine.bmodel_path[0])) {
+            fprintf(stderr, "ds4: TPU backend requires --bmodel FILE\n");
             exit(2);
         }
         if (c.engine.ssd_streaming || c.engine.tp.role != DS4_TP_NONE ||
@@ -2447,14 +2434,8 @@ static cli_config parse_options(int argc, char **argv) {
                     "distributed execution, or --gpu-vram\n");
             exit(2);
         }
-    } else if (c.engine.bmodel_path || c.engine.tpu_stub ||
-               c.engine.tpu_stub_text || c.engine.tpu_stub_delay_ms != 0) {
-        fprintf(stderr, "ds4: --bmodel and --tpu-* options require --tpu\n");
-        exit(2);
-    }
-    if (c.engine.tpu_stub_delay_ms != 0 && !c.engine.tpu_stub) {
-        fprintf(stderr,
-                "ds4: --tpu-stub-delay-ms is only supported with --tpu-stub\n");
+    } else if (c.engine.bmodel_path) {
+        fprintf(stderr, "ds4: --bmodel requires --tpu\n");
         exit(2);
     }
 
