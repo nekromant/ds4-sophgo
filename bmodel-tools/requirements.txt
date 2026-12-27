@@ -1,0 +1,7 @@
+# Host requirements for --info and --download.
+# This file deliberately contains neither torch nor tpu_mlir: the host path must
+# work on Python 3.11+ and must never need the compiler environment.
+huggingface_hub>=0.23
+transformers>=4.40
+numpy>=1.24
+gguf>=0.10

@@ -1,0 +1,7 @@
+# Python 3.10 compiler environment.  Install this only in the tpuc_dev image or
+# another Python 3.10 environment; the host requirements are included because
+# --convert resolves source metadata before it reaches the compiler.
+-r requirements.txt
+tpu_mlir==1.31
+torch==2.11.0
+psutil>=5.9
