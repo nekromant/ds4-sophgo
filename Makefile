@@ -23,6 +23,8 @@ DS4_TEST_MODEL ?= ds4flash.gguf
 DS4_TEST_MTP ?= gguf/DeepSeek-V4-Flash-MTP-Q4K-Q8_0-F32.gguf
 DS4_DSPARK_MODEL ?= $(DS4_TEST_MODEL)
 DS4_DSPARK_SUPPORT ?= gguf/DeepSeek-V4-Flash-DSpark-support-0731.gguf
+DS4_QWEN4_URL ?= https://huggingface.co/antirez/qwen4-35b-a3b-gguf/resolve/main/Qwen4-35B-A3B-Q4_K-Routed-BF16.gguf
+DS4_QWEN4_SPARSE ?= gguf/Qwen4-35B-A3B-Q4_K-Routed-BF16.sparse.gguf
 
 ifeq ($(UNAME_S),Darwin)
 METAL_LDLIBS := $(LDLIBS) -framework Foundation -framework Metal
@@ -69,7 +71,13 @@ DS4_LINK_LIBS ?= $(CUDA_LDLIBS)
 METAL_LDLIBS := $(LDLIBS)
 endif
 
-.PHONY: all help clean test test-rocm test-glm53-kda-rocm test-metal-session-batch test-mxfp4-cuda test-mxfp4-rocm test-cuda-session-batch test-cuda-mixed-batch dspark-acceptance dspark-verify-depth mtp-verify-depth cpu cuda cuda-spark cuda-generic cuda-regression strix-halo rocm
+# Sophgo TPU stub build: ds4.c compiled as a CPU-only (non-graph) object with
+# DS4_ENABLE_TPU, plus the internal tpu/ module.  Existing target object
+# variables are left untouched.
+TPU_CORE_OBJS = ds4_tpu.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_layer_pack.o
+TPU_LINK_OBJS = tpu/engine.o $(TPU_CORE_OBJS)
+
+.PHONY: all help clean test test-rocm test-glm53-kda-rocm test-metal-session-batch test-mxfp4-cuda test-mxfp4-rocm test-cuda-session-batch test-cuda-mixed-batch dspark-acceptance dspark-verify-depth mtp-verify-depth cpu tpu tpu-stub-test test-tpu-stub test-tpu-build qwen4-sparse-fixture cuda cuda-spark cuda-generic cuda-regression strix-halo rocm
 
 ifeq ($(UNAME_S),Darwin)
 .PHONY: metal-decode-schedule-bench metal-prefill-variant-bench session-concurrency-bench check-mxfp4-half-lut
@@ -81,6 +89,8 @@ help:
 	@echo "DS4 build targets:"
 	@echo "  make              Build Metal ./ds4, ./ds4-server, ./ds4-bench, ./ds4-eval, and ./ds4-agent"
 	@echo "  make cpu          Build CPU-only ./ds4, ./ds4-server, ./ds4-bench, ./ds4-eval, and ./ds4-agent"
+	@echo "  make tpu          Build the Sophgo TPU stub ./ds4 and ./ds4-server (non-graph, no GPU libs)"
+	@echo "  make qwen4-sparse-fixture  Build the sparse Qwen4 GGUF test fixture"
 	@echo "  make test         Build and run tests"
 	@echo "  make metal-decode-schedule-bench  Build the balanced Metal decode schedule benchmark"
 	@echo "  make session-concurrency-bench    Build the concurrency x context serving benchmark"
@@ -441,6 +451,8 @@ help:
 	@echo "  make test-mxfp4-rocm     Build and run the synthetic ROCm MXFP4 MoE test"
 	@echo "  make test-rocm           Core regression suite on ROCm-only hosts"
 	@echo "  make cpu                 Build CPU-only ./ds4, ./ds4-server, ./ds4-bench, ./ds4-eval, and ./ds4-agent"
+	@echo "  make tpu                 Build the Sophgo TPU stub ./ds4 and ./ds4-server (non-graph, no GPU libs)"
+	@echo "  make qwen4-sparse-fixture  Build the sparse Qwen4 GGUF test fixture"
 	@echo "  make test                Build and run tests"
 	@echo "  make dspark-verify-depth Run DSpark speculative verification smoke if support GGUF is present"
 	@echo "  make mtp-verify-depth    Run legacy MTP speculative verification smoke if MTP GGUF is present"
@@ -1562,6 +1574,48 @@ mxfp4-dot-test: tests/test_mxfp4_dot.c
 test-download-model:
 	python3 tests/test_model_download.py
 
+# Sophgo TPU stub build.  Mirrors the CPU target but links the internal tpu/
+# module and compiles ds4.c with -DDS4_ENABLE_TPU.  No CUDA/Metal/ROCm libraries
+# and no libbmrt/libsophon are required.
+tpu: ds4_cli_cpu.o ds4_server_cpu.o ds4_help.o ds4_prompt_prefix.o linenoise.o ds4_kvstore.o rax.o ds4_gpu_args_cpu.o $(TPU_LINK_OBJS)
+	$(CC) $(CFLAGS) -o ds4 ds4_cli_cpu.o ds4_help.o ds4_prompt_prefix.o linenoise.o ds4_gpu_args_cpu.o $(TPU_LINK_OBJS) $(LDLIBS)
+	$(CC) $(CFLAGS) -o ds4-server ds4_server_cpu.o ds4_help.o ds4_kvstore.o rax.o ds4_gpu_args_cpu.o $(TPU_LINK_OBJS) $(LDLIBS)
+
+ds4_tpu.o: ds4.c ds4.h tpu/engine.h metal/trellis.h ds4_ssd.h ds4_distributed.h ds4_gpu.h ds4_gpu_tp.h
+	$(CC) $(CFLAGS) -Wno-unused-function -DDS4_NO_GPU -DDS4_ENABLE_TPU -c -o $@ ds4.c
+
+tpu/engine.o: tpu/engine.c tpu/engine.h
+	$(CC) $(CFLAGS) -c -o $@ tpu/engine.c
+
+tests/test_tpu_stub.o: tests/test_tpu_stub.c tpu/engine.h
+	$(CC) $(CFLAGS) -I. -c -o $@ tests/test_tpu_stub.c
+
+tests/test_tpu_stub: tests/test_tpu_stub.o tpu/engine.o
+	$(CC) $(CFLAGS) -I. -o $@ tests/test_tpu_stub.o tpu/engine.o $(LDLIBS)
+
+tpu-stub-test: test-tpu-stub
+
+# Sparse/tokenizer-only Qwen4 GGUF fixture for CI.  Fetches only the metadata
+# prefix via HTTP Range and leaves tensor data as a sparse hole.
+qwen4-sparse-fixture: tests/make_sparse_qwen4_gguf.py
+	@mkdir -p "$(dir $(DS4_QWEN4_SPARSE))"
+	python3 tests/make_sparse_qwen4_gguf.py --url "$(DS4_QWEN4_URL)" --output "$(DS4_QWEN4_SPARSE)"
+
+test-tpu-stub: tests/test_tpu_stub tpu
+	./tests/test_tpu_stub
+	python3 tests/test_tpu_stub_server.py --startup-errors-only
+ifneq ($(DS4_TPU_TEST_GGUF),)
+	python3 tests/test_tpu_stub_server.py --model "$(DS4_TPU_TEST_GGUF)"
+endif
+
+# Build regression: the default target, CPU-only target, and TPU target must
+# all keep succeeding.  `make` is platform-specific; on Linux it may print the
+# target help rather than compile, which still validates the make graph.
+test-tpu-build:
+	$(MAKE)
+	$(MAKE) cpu
+	$(MAKE) tpu
+
 .PHONY: test-mistral5
 test-mistral5: ds4
 	$(MAKE) -C gguf-tools quants-shared
@@ -1643,7 +1697,7 @@ clean:
 	rm -f tests/test_tp_rdma tests/test_tp_link tests/test_tp_tcp tests/test_cuda_tp_link
 	rm -f tests/test_metal_tp_spec
 	rm -f tests/test_metal_tp_cancel
-	rm -f ds4 ds4-server ds4-bench ds4-eval ds4-agent ds4_cpu ds4_native ds4_server_test ds4_test ds4_agent_test gguf-tools/quality-testing/score_official gguf-tools/quality-testing/score_official.o speed-bench/metal_decode_schedule_bench speed-bench/metal_prefill_variant_bench speed-bench/*.o tests/test_q4k_dot tests/test_mxfp4_dot tests/test_mxfp4_metal tests/test_mxfp4_rocm tests/test_mxfp4_cuda tests/test_metal_session_batch tests/test_metal_moe_prefill tests/test_qwen4_moe_mm_specialize tests/test_qwen4_conv_parallel tests/test_q8_prefill_variants tests/test_metal_dense_mpp tests/test_glm53_kda tests/test_glm53_kda_rocm tests/test_glm53_vision_engine tests/test_glm53_vision_prompt tests/test_deepseek4_vision_image tests/test_prompt_prefix tests/test_gpu_xdev tests/test_gpu_model_cache tests/test_gpu_lookup_cache_strict tests/test_engine_mgpu_refusal tests/test_engine_mgpu_runtime tests/test_engine_correctness tests/test_sampling tests/test_cuda_session_batch tests/test_cuda_mixed_batch tests/*.o *.o tests/cuda_long_context_smoke tests/cuda_long_context_smoke.o
+	rm -f ds4 ds4-server ds4-bench ds4-eval ds4-agent ds4_cpu ds4_native ds4_server_test ds4_test ds4_agent_test gguf-tools/quality-testing/score_official gguf-tools/quality-testing/score_official.o speed-bench/metal_decode_schedule_bench speed-bench/metal_prefill_variant_bench speed-bench/*.o tests/test_q4k_dot tests/test_mxfp4_dot tests/test_mxfp4_metal tests/test_mxfp4_rocm tests/test_mxfp4_cuda tests/test_metal_session_batch tests/test_metal_moe_prefill tests/test_qwen4_moe_mm_specialize tests/test_qwen4_conv_parallel tests/test_q8_prefill_variants tests/test_metal_dense_mpp tests/test_glm53_kda tests/test_glm53_kda_rocm tests/test_glm53_vision_engine tests/test_glm53_vision_prompt tests/test_deepseek4_vision_image tests/test_prompt_prefix tests/test_gpu_xdev tests/test_gpu_model_cache tests/test_gpu_lookup_cache_strict tests/test_engine_mgpu_refusal tests/test_engine_mgpu_runtime tests/test_engine_correctness tests/test_sampling tests/test_cuda_session_batch tests/test_cuda_mixed_batch tests/*.o tpu/*.o tests/test_tpu_stub *.o tests/cuda_long_context_smoke tests/cuda_long_context_smoke.o
 	rm -f tests/test_image_decode
 	rm -f ds4-kernel-qwen-production tests/test_qwen4_kernels tests/test_qwen4_cuda tests/test_qwen4_cuda_production tests/test_qwen4_rocm tests/test_qwen4_vision tests/test_qwen4_prefill
 	rm -f speed-bench/session_concurrency_bench

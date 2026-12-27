@@ -1,6 +1,6 @@
 # Serving Models
 
-[README](../README.md) | [Client setup](CLIENTS.md)
+[README](../README.md) | [Client setup](CLIENTS.md) | [Sophgo TPU stub](TPU.md)
 
 ## Start locally
 

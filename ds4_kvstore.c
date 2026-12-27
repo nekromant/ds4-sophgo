@@ -985,6 +985,18 @@ bool ds4_kvstore_store_live_prefix_text(ds4_kvstore *kc,
         return false;
     }
 
+    /* Backends such as the TPU stub expose a zero-byte KV payload. Skip them
+     * before staging so no empty or non-restorable checkpoint is written. */
+    if (ds4_session_payload_bytes(session) == 0) {
+        kv_logf(kc, DS4_KVSTORE_LOG_KVCACHE,
+                "%s: kv cache skipped tokens=%d reason=%s because the backend has no serializable KV payload",
+                kv_log_name(kc),
+                store_tokens.len,
+                reason);
+        ds4_tokens_free(&store_tokens);
+        return false;
+    }
+
     size_t text_len = 0;
     char *text = NULL;
     const bool text_override = cache_text_override && cache_text_override[0];

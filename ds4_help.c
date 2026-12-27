@@ -151,17 +151,33 @@ static void print_model_runtime(FILE *fp, const help_colors *c,
         opt(fp, c, "--vision FILE", "Supply a vision encoder GGUF or override the one built into Qwen4-35B or Mistral 5.");
     }
 #ifdef DS4_ROCM_BUILD
-    opt(fp, c, "--metal | --rocm | --cpu", "Select the backend explicitly.");
-    opt(fp, c, "--backend NAME", "Backend name: metal, rocm, or cpu.");
+    if (tool == DS4_HELP_DS4 || tool == DS4_HELP_SERVER) {
+        opt(fp, c, "--metal | --rocm | --cpu | --tpu", "Select the backend explicitly.");
+        opt(fp, c, "--backend NAME", "Backend name: metal, rocm, cpu, or tpu.");
+    } else {
+        opt(fp, c, "--metal | --rocm | --cpu", "Select the backend explicitly.");
+        opt(fp, c, "--backend NAME", "Backend name: metal, rocm, or cpu.");
+    }
 #else
-    opt(fp, c, "--metal | --cuda | --cpu", "Select the backend explicitly.");
-    opt(fp, c, "--backend NAME", "Backend name: metal, cuda, or cpu.");
+    if (tool == DS4_HELP_DS4 || tool == DS4_HELP_SERVER) {
+        opt(fp, c, "--metal | --cuda | --cpu | --tpu", "Select the backend explicitly.");
+        opt(fp, c, "--backend NAME", "Backend name: metal, cuda, cpu, or tpu.");
+    } else {
+        opt(fp, c, "--metal | --cuda | --cpu", "Select the backend explicitly.");
+        opt(fp, c, "--backend NAME", "Backend name: metal, cuda, or cpu.");
+    }
     opt(fp, c, "--gpu-vram N[,N,...]|auto", "CUDA VRAM budgets per device, in GiB, or auto-detect free VRAM.");
     opt(fp, c, "--gpu-devices N[,N,...]", "CUDA device indices used by multi-GPU placement.");
     if (tool != DS4_HELP_EVAL) {
         opt(fp, c, "--cuda-tensor-parallel", "Enable the paired DeepSeek tensor/expert path on an even multi-GPU CUDA placement.");
     }
 #endif
+    if (tool == DS4_HELP_DS4 || tool == DS4_HELP_SERVER) {
+        opt(fp, c, "--tpu-stub", "TPU: use the deterministic Lorem ipsum stub (required until bmodel execution exists).");
+        opt(fp, c, "--tpu-stub-text TEXT", "TPU stub: host-tokenized completion text. Default: one Lorem ipsum sentence.");
+        opt(fp, c, "--tpu-stub-delay-ms N", "TPU stub: delay between steps for cancellation/SSE tests.");
+        opt(fp, c, "--bmodel FILE", "TPU: bmodel artifact (reserved; rejected until the executor is implemented).");
+    }
     if (tool != DS4_HELP_BENCH) {
         opt(fp, c, "-c, --ctx N", "Allocated context tokens.");
     }

@@ -223,11 +223,12 @@ static ds4_backend parse_backend(const char *s) {
     if (!strcmp(s, "cuda")) return DS4_BACKEND_CUDA;
 #endif
     if (!strcmp(s, "cpu")) return DS4_BACKEND_CPU;
+    if (!strcmp(s, "tpu")) return DS4_BACKEND_TPU;
     fprintf(stderr, "ds4: invalid backend: %s\n", s);
 #ifdef DS4_ROCM_BUILD
-    fprintf(stderr, "ds4: valid backends are: metal, rocm, cpu\n");
+    fprintf(stderr, "ds4: valid backends are: metal, rocm, cpu, tpu\n");
 #else
-    fprintf(stderr, "ds4: valid backends are: metal, cuda, cpu\n");
+    fprintf(stderr, "ds4: valid backends are: metal, cuda, cpu, tpu\n");
 #endif
     exit(2);
 }
@@ -1334,7 +1335,8 @@ static int run_generation(ds4_engine *engine, const cli_config *cfg) {
             cfg->gen.inject || cfg->gen.steering_fade ||
             getenv("DS4_CLI_FORCE_SESSION") != NULL ||
             cfg->gen.sampling.temperature > 0.0f || cfg->gen.sampling.presence_penalty != 0.0f ||
-            ds4_engine_mtp_draft_tokens(engine) > 1) {
+            ds4_engine_mtp_draft_tokens(engine) > 1 ||
+            cfg->engine.backend == DS4_BACKEND_TPU) {
             /* TP leaders always drive the session path: the sync/eval
              * mirroring that keeps the worker in lockstep lives there.
              * The env override exists so TP-vs-single-node validation
@@ -2269,6 +2271,17 @@ static cli_config parse_options(int argc, char **argv) {
         } else if (!strcmp(arg, "--cuda")) {
             c.engine.backend = DS4_BACKEND_CUDA;
 #endif
+        } else if (!strcmp(arg, "--tpu")) {
+            c.engine.backend = DS4_BACKEND_TPU;
+        } else if (!strcmp(arg, "--tpu-stub")) {
+            c.engine.tpu_stub = true;
+        } else if (!strcmp(arg, "--tpu-stub-text")) {
+            c.engine.tpu_stub_text = need_arg(&i, argc, argv, arg);
+        } else if (!strcmp(arg, "--tpu-stub-delay-ms")) {
+            c.engine.tpu_stub_delay_ms =
+                parse_nonnegative_int(need_arg(&i, argc, argv, arg), arg);
+        } else if (!strcmp(arg, "--bmodel")) {
+            c.engine.bmodel_path = need_arg(&i, argc, argv, arg);
         } else if (!strcmp(arg, "--gpu-vram")) {
             c.gpu_vram_arg = need_arg(&i, argc, argv, arg);
         } else if (!strcmp(arg, "--gpu-devices")) {
@@ -2411,6 +2424,37 @@ static cli_config parse_options(int argc, char **argv) {
     }
     if (!ds4_tp_validate_engine_options(&c.engine, tp_err, sizeof(tp_err))) {
         fprintf(stderr, "ds4: %s\n", tp_err);
+        exit(2);
+    }
+    if (c.engine.backend == DS4_BACKEND_TPU) {
+        if (c.engine.bmodel_path && c.engine.bmodel_path[0]) {
+            fprintf(stderr,
+                    "ds4: TPU bmodel execution is not implemented; "
+                    "use --tpu-stub without --bmodel\n");
+            exit(2);
+        }
+        if (!c.engine.tpu_stub) {
+            fprintf(stderr,
+                    "ds4: --tpu requires --tpu-stub until a bmodel executor is available\n");
+            exit(2);
+        }
+        if (c.engine.ssd_streaming || c.engine.tp.role != DS4_TP_NONE ||
+            c.engine.cuda_tensor_parallel ||
+            c.engine.distributed.role != DS4_DISTRIBUTED_NONE ||
+            c.gpu_vram_arg || c.gpu_devices_arg) {
+            fprintf(stderr,
+                    "ds4: TPU does not support --ssd-streaming, --tensor-parallel, "
+                    "distributed execution, or --gpu-vram\n");
+            exit(2);
+        }
+    } else if (c.engine.bmodel_path || c.engine.tpu_stub ||
+               c.engine.tpu_stub_text || c.engine.tpu_stub_delay_ms != 0) {
+        fprintf(stderr, "ds4: --bmodel and --tpu-* options require --tpu\n");
+        exit(2);
+    }
+    if (c.engine.tpu_stub_delay_ms != 0 && !c.engine.tpu_stub) {
+        fprintf(stderr,
+                "ds4: --tpu-stub-delay-ms is only supported with --tpu-stub\n");
         exit(2);
     }
 

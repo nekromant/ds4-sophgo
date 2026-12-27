@@ -64,3 +64,31 @@ contain real conversations.
 For changes to state handling, cover rewind/replay, save/load, images, and
 multiple sessions as well as a fresh prompt. For distributed changes, exercise
 both ranks and failures; a local command-parser test is not physical TP QA.
+
+## Sophgo TPU stub
+
+`make test-tpu-stub` builds `./ds4-server` and runs the standalone TPU module
+test plus the startup-failure contract checks. It never changes the default
+`make test`.
+
+```sh
+make test-tpu-stub
+# optional HTTP contract suite against a local Qwen4 GGUF:
+DS4_TPU_TEST_GGUF=/path/to/qwen4.gguf make test-tpu-stub
+```
+
+`make test-tpu-build` re-runs `make`, `make cpu`, and `make tpu` as a build
+regression.
+
+`tests/make_sparse_qwen4_gguf.py` builds the sparse/tokenizer-only Qwen4 GGUF
+fixture for CI. It fetches only the real metadata/tokenizer prefix with an HTTP
+Range request and truncates the tensor body to a sparse hole, so the full
+61.7 GiB model never lands on disk:
+
+```sh
+make qwen4-sparse-fixture
+DS4_TPU_TEST_GGUF=gguf/Qwen4-35B-A3B-Q4_K-Routed-BF16.sparse.gguf make test-tpu-stub
+```
+
+The TPU stub never reads tensor data; the fixture exists only to provide the
+Qwen4 tokenizer, chat template, aliases and tensor directory.

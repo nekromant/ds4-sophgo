@@ -53,6 +53,9 @@
 #include "ds4_image.h"
 #include "ds4_engram.h"
 #include "ds4_tp.h"
+#ifdef DS4_ENABLE_TPU
+#include "tpu/engine.h"
+#endif
 #if !defined(DS4_NO_GPU)
 #define DS4_HAS_DEEPSEEK41_GPU 1
 #endif
@@ -41686,6 +41689,20 @@ ds4_context_memory ds4_context_memory_estimate_with_prefill_mode(
         bool        ssd_streaming) {
     ds4_context_memory m = {0};
     uint32_t ctx = ctx_size > 0 ? (uint32_t)ctx_size : 1u;
+    if (backend == DS4_BACKEND_TPU) {
+        /* Host logits + sample probabilities + checkpoint tokens + stub
+         * bookkeeping; the TPU stub holds no device KV state. */
+        m.prefill_cap = ctx;
+        m.raw_cap = 0;
+        m.comp_cap = 0;
+        m.raw_bytes = 0;
+        m.compressed_bytes = 0;
+        m.scratch_bytes = (uint64_t)DS4_N_VOCAB * sizeof(float) * 2u +
+                          (uint64_t)ctx * sizeof(int) +
+                          (uint64_t)ctx * 64u;
+        m.total_bytes = m.scratch_bytes;
+        return m;
+    }
     if (ds4_model_is_mistral5())
         return mistral5_context_memory_estimate(ctx, prefill_chunk, ssd_streaming);
     if (ds4_backend_uses_graph(backend) && ds4_model_is_qwen4())
@@ -46203,6 +46220,9 @@ struct ds4_engine {
     int vision_start_token;
     int vision_end_token;
     ds4_backend backend;
+#ifdef DS4_ENABLE_TPU
+    ds4_tpu_engine *tpu_engine;
+#endif
     ds4_support_kind support_kind;
     int dspark_exec_tier;
     uint32_t support_stages;
@@ -64216,6 +64236,20 @@ ds4_context_memory ds4_context_memory_estimate_with_prefill_mode(
     (void)ssd_streaming;
     ds4_context_memory m = {0};
     uint32_t ctx = ctx_size > 0 ? (uint32_t)ctx_size : 1u;
+    if (backend == DS4_BACKEND_TPU) {
+        /* The stub allocates only host logits, sample probabilities, the
+         * checkpoint token vector and small stub bookkeeping. */
+        m.prefill_cap = ctx;
+        m.raw_cap = 0;
+        m.comp_cap = 0;
+        m.raw_bytes = 0;
+        m.compressed_bytes = 0;
+        m.scratch_bytes = (uint64_t)DS4_N_VOCAB * sizeof(float) * 2u +
+                          (uint64_t)ctx * sizeof(int) +
+                          (uint64_t)ctx * 64u;
+        m.total_bytes = m.scratch_bytes;
+        return m;
+    }
     if (ds4_model_is_mistral5())
         return mistral5_context_memory_estimate(ctx, prefill_chunk, ssd_streaming);
     if (ds4_backend_uses_graph(backend) && ds4_model_is_qwen4())
@@ -64722,6 +64756,7 @@ const char *ds4_backend_name(ds4_backend backend) {
         return "cuda";
 #endif
     case DS4_BACKEND_CPU:   return "cpu";
+    case DS4_BACKEND_TPU:   return "tpu";
     }
     return "unknown";
 }
@@ -65106,6 +65141,9 @@ static void m5_graph_snap_restore(ds4_m5_gpu_graph *g);
 
 struct ds4_session {
     ds4_engine *engine;
+#ifdef DS4_ENABLE_TPU
+    ds4_tpu_session *tpu_session;
+#endif
     ds4_dist_session *distributed;
     uint64_t tp_session_id;
     uint64_t glm_reserved_graph_bytes;
@@ -66163,6 +66201,10 @@ static bool ds4_session_is_cpu(const ds4_session *s) {
     return s && s->engine && s->engine->backend == DS4_BACKEND_CPU;
 }
 
+static bool ds4_session_is_tpu(const ds4_session *s) {
+    return s && s->engine && s->engine->backend == DS4_BACKEND_TPU;
+}
+
 static bool ds4_session_is_ds41(const ds4_session *s) {
     return s && s->engine && DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_DEEPSEEK41;
 }
@@ -67117,6 +67159,7 @@ int ds4_session_load_layer_payload(ds4_session *s, FILE *fp,
 
 int ds4_engine_routed_quant_bits(ds4_engine *e) {
     if (!e) return 0;
+    if (e->backend == DS4_BACKEND_TPU) return 4;
     if (ds4_model_is_mistral5()) {
         for (uint32_t il = 0; il < g_ds4_m5.n_blocks; il++) {
             const ds4_tensor *up = e->weights.layer[il].ffn_up_exps;
@@ -67149,6 +67192,7 @@ int ds4_engine_routed_quant_bits(ds4_engine *e) {
 }
 
 bool ds4_engine_has_output_head(ds4_engine *e) {
+    if (e && e->backend == DS4_BACKEND_TPU) return true;
     return e && weights_have_output_head(&e->weights);
 }
 
@@ -67162,6 +67206,7 @@ static bool ds4_engine_glm_mtp_spec_enabled(const ds4_engine *e) {
 
 bool ds4_engine_has_mtp(ds4_engine *e) {
     return e && e->backend != DS4_BACKEND_CPU &&
+           e->backend != DS4_BACKEND_TPU &&
            e->distributed.role == DS4_DISTRIBUTED_NONE &&
            e->mtp_ready;
 }
@@ -67171,6 +67216,7 @@ bool ds4_engine_mtp_exact_sampling(ds4_engine *e) {
 }
 
 int ds4_engine_mtp_draft_tokens(ds4_engine *e) {
+    if (e && e->backend == DS4_BACKEND_TPU) return 0;
     if (e && ds4_model_is_mistral5()) {
         return e->glm_mtp && DS4_N_NEXTN_PREDICT != 0 ? 2 : 0;
     }
@@ -67496,6 +67542,10 @@ static uint64_t qwen4_payload_tensor_bytes(uint32_t rows, uint32_t mtp_rows, boo
 static uint64_t mistral5_payload_tensor_bytes(uint32_t rows);
 
 uint64_t ds4_session_payload_bytes(ds4_session *s) {
+    if (s && s->engine && s->engine->backend == DS4_BACKEND_TPU) {
+        /* The stub stores no device KV; disk caching stays disabled. */
+        return 0;
+    }
     if (s && !s->distributed && ds4_session_is_qwen4(s)) {
 #ifndef DS4_HAS_QWEN4_GPU
         return 0;
@@ -67610,7 +67660,11 @@ int ds4_session_stage_payload(ds4_session *s, ds4_session_payload_file *out,
         payload_set_err(err, errlen, "session has no valid checkpoint to stage");
         return 1;
     }
-
+    if (s->engine && s->engine->backend == DS4_BACKEND_TPU) {
+        payload_set_err(err, errlen,
+                        "TPU stub has no serializable KV payload");
+        return 1;
+    }
     char tmpl[] = "/tmp/ds4-session-payload.XXXXXX";
     int fd = mkstemp(tmpl);
     if (fd < 0) {
@@ -68221,6 +68275,11 @@ int ds4_session_save_payload(ds4_session *s, FILE *fp, char *err, size_t errlen)
     if (s->distributed) {
         return ds4_dist_session_save_payload(s->distributed, s, fp, err, errlen);
     }
+    if (s->engine && s->engine->backend == DS4_BACKEND_TPU) {
+        payload_set_err(err, errlen,
+                        "TPU stub has no serializable KV payload");
+        return 1;
+    }
     if (ds4_model_is_mistral5()) {
         return mistral5_session_save_payload(s, fp, err, errlen);
     }
@@ -68570,6 +68629,11 @@ int ds4_session_save_payload(ds4_session *s, FILE *fp, char *err, size_t errlen)
 int ds4_session_load_payload(ds4_session *s, FILE *fp, uint64_t payload_bytes, char *err, size_t errlen) {
     if (!s || !fp) {
         payload_set_err(err, errlen, "invalid session payload load");
+        return 1;
+    }
+    if (s->engine && s->engine->backend == DS4_BACKEND_TPU) {
+        payload_set_err(err, errlen,
+                        "TPU stub has no serializable KV payload");
         return 1;
     }
     if (s->distributed) {
@@ -69984,7 +70048,9 @@ int ds4_session_eval_argmax(ds4_session *s, int token, char *err, size_t errlen)
         return (int)top;
     }
 #endif
-    if (ds4_session_is_cpu(s) || ds4_session_is_glm(s) || ds4_session_is_ds41(s) || ds4_model_is_mistral5()) {
+    if (ds4_session_is_cpu(s) || ds4_session_is_tpu(s) ||
+        ds4_session_is_glm(s) || ds4_session_is_ds41(s) ||
+        ds4_model_is_mistral5()) {
         if (ds4_session_eval(s, token, err, errlen) != 0) return -1;
         return ds4_session_argmax(s);
     }
@@ -70563,6 +70629,48 @@ int ds4_engine_generate_argmax(
         return 1;
 #endif
     }
+
+#ifdef DS4_ENABLE_TPU
+    if (e->backend == DS4_BACKEND_TPU) {
+        /* Force TPU greedy generation through the session path so this
+         * function never falls through to the CPU compute kernels. */
+        ds4_session *s = NULL;
+        char err[256] = "";
+        if (ds4_session_create(&s, e, ctx_size) != 0) return 1;
+        ds4_session_set_progress(s, progress, progress_ud);
+        if (ds4_session_sync(s, prompt, err, sizeof(err)) != 0) {
+            fprintf(stderr, "ds4: TPU prefill failed: %s\n", err);
+            ds4_session_set_progress(s, NULL, NULL);
+            ds4_session_free(s);
+            return 1;
+        }
+        ds4_session_set_progress(s, NULL, NULL);
+        int rc = 0;
+        int n_generated = 0;
+        int token = ds4_session_argmax(s);
+        for (int i = 0; i < n_predict; i++) {
+            if (token < 0) {
+                fprintf(stderr, "ds4: TPU argmax failed\n");
+                rc = 1;
+                break;
+            }
+            if (ds4_token_is_stop(e, token)) break;
+            if (emit) emit(emit_ud, token);
+            n_generated++;
+            if (i == n_predict - 1 || ds4_session_pos(s) + 1 >= ctx_size) break;
+            if (ds4_session_eval(s, token, err, sizeof(err)) != 0) {
+                fprintf(stderr, "ds4: TPU decode failed: %s\n", err);
+                rc = 1;
+                break;
+            }
+            token = ds4_session_argmax(s);
+        }
+        (void)n_generated;
+        if (done) done(emit_ud);
+        ds4_session_free(s);
+        return rc;
+    }
+#endif
 
     if (ds4_model_is_mistral5()) {
         ds4_session *s = NULL;
@@ -79437,6 +79545,39 @@ int ds4_engine_create_with_gpu_config(ds4_engine **out,
 static int ds4_engine_open_internal(ds4_engine **out,
                                      const ds4_engine_options *opt,
                                      const ds4_gpu_config *gpu_cfg) {
+    if (opt && opt->backend == DS4_BACKEND_TPU) {
+        if (out) *out = NULL;
+#ifndef DS4_ENABLE_TPU
+        fprintf(stderr,
+                "ds4: TPU backend is not compiled in; build with make tpu\n");
+        return 1;
+#else
+        if (opt->bmodel_path && opt->bmodel_path[0]) {
+            fprintf(stderr,
+                    "ds4: TPU bmodel execution is not implemented; "
+                    "use --tpu-stub without --bmodel for the deterministic stub\n");
+            return 1;
+        }
+        if (!opt->tpu_stub) {
+            fprintf(stderr,
+                    "ds4: TPU backend requires --tpu-stub until a bmodel executor is available\n");
+            return 1;
+        }
+        if (opt->tpu_stub_delay_ms < 0) {
+            fprintf(stderr, "ds4: --tpu-stub-delay-ms must not be negative\n");
+            return 1;
+        }
+        if (opt->ssd_streaming || opt->tp.role != DS4_TP_NONE ||
+            opt->cuda_tensor_parallel ||
+            opt->distributed.role != DS4_DISTRIBUTED_NONE ||
+            (gpu_cfg && gpu_cfg->n_gpus > 1)) {
+            fprintf(stderr,
+                    "ds4: TPU does not support --ssd-streaming, --tensor-parallel, "
+                    "distributed execution, or --gpu-vram\n");
+            return 1;
+        }
+#endif
+    }
     ds4_engine *e = xcalloc(1, sizeof(*e));
 #if defined(DS4_ROCM_BUILD) && !defined(DS4_NO_GPU)
     g_glm_rocm_guard_available_baseline = 0;
@@ -79608,6 +79749,9 @@ static int ds4_engine_open_internal(ds4_engine **out,
         const bool backend_ok =
 #ifdef DS4_HAS_QWEN4_GPU
             e->backend == DS4_BACKEND_METAL || e->backend == DS4_BACKEND_CUDA ||
+#endif
+#ifdef DS4_ENABLE_TPU
+            e->backend == DS4_BACKEND_TPU ||
 #endif
             (opt->first_token_test && e->backend == DS4_BACKEND_CPU);
         if (!backend_ok || opt->tp.role != DS4_TP_NONE || opt->cuda_tensor_parallel ||
@@ -80070,6 +80214,39 @@ static int ds4_engine_open_internal(ds4_engine **out,
     } else if (!opt->inspect_only) {
         vocab_load(&e->vocab, &e->model);
     }
+#ifdef DS4_ENABLE_TPU
+    /* Open the internal TPU execution module after the host vocabulary is
+     * available and before any graph/weight setup.  The stub needs only the
+     * GGUF config/vocab metadata; it does not upload weights. */
+    if (e->backend == DS4_BACKEND_TPU && !opt->inspect_only) {
+        ds4_tpu_engine_options tpu_opt;
+        memset(&tpu_opt, 0, sizeof(tpu_opt));
+        tpu_opt.n_vocab = e->vocab.n_vocab;
+        tpu_opt.n_layers = (int)DS4_N_LAYER;
+        tpu_opt.n_embd = (int)DS4_N_EMBD;
+        tpu_opt.ctx_size = opt->context_size;
+        tpu_opt.prefill_chunk = e->prefill_chunk;
+        tpu_opt.eos_id = e->vocab.eos_id;
+        tpu_opt.model_id = (int)DS4_MODEL_VARIANT | 0x100;
+        tpu_opt.bmodel_path = opt->bmodel_path;
+        tpu_opt.stub = opt->tpu_stub;
+        tpu_opt.stub_text = opt->tpu_stub_text;
+        tpu_opt.stub_delay_ms = opt->tpu_stub_delay_ms;
+        char tpu_err[256] = "";
+        if (ds4_tpu_engine_open(&e->tpu_engine, &tpu_opt,
+                                tpu_err, sizeof(tpu_err)) != 0) {
+            fprintf(stderr, "ds4: %s\n",
+                    tpu_err[0] ? tpu_err : "failed to open the TPU engine");
+            ds4_engine_close(e);
+            *out = NULL;
+            return 1;
+        }
+        fprintf(stderr,
+                "ds4: TPU stub engine ready (vocab=%d, layers=%d, ctx=%d, delay=%dms)\n",
+                tpu_opt.n_vocab, tpu_opt.n_layers, tpu_opt.ctx_size,
+                tpu_opt.stub_delay_ms);
+    }
+#endif
     if (e->vision_kind == DS4_VISION_QWEN4 && !opt->inspect_only) {
         e->vision_start_token = vocab_lookup(&e->vocab, "<|vision_start|>");
         e->vision_image_token = vocab_lookup(&e->vocab, "<|image_pad|>");
@@ -81047,7 +81224,11 @@ bool ds4_engine_glm_layer_payload_bytes(ds4_engine *e,
 int ds4_engine_model_id(ds4_engine *e) {
     /* Q2 and TQ2 have the same size, bit count and model name. Keep
      * cached states and distributed peers from confusing the two. */
-    return (int)DS4_MODEL_VARIANT | (e && e->trellis ? 0x80 : 0);
+    int id = (int)DS4_MODEL_VARIANT | (e && e->trellis ? 0x80 : 0);
+    /* Distinct TPU checkpoint/model-id namespace so a future real TPU KV
+     * payload can never be mistaken for Metal/CUDA/CPU state. */
+    if (e && e->backend == DS4_BACKEND_TPU) id |= 0x100;
+    return id;
 }
 
 bool ds4_engine_is_glm53(ds4_engine *e) {
@@ -82097,6 +82278,10 @@ bool ds4_engine_is_deepseek41(ds4_engine *e) {
 
 void ds4_engine_close(ds4_engine *e) {
     if (!e) return;
+#ifdef DS4_ENABLE_TPU
+    ds4_tpu_engine_close(e->tpu_engine);
+    e->tpu_engine = NULL;
+#endif
     ds4_engine_tp_unbind(e);
 #if !defined(DS4_NO_GPU) && !defined(__APPLE__) && !defined(DS4_ROCM_BUILD)
     /* Built at open but never bound. */
@@ -82312,6 +82497,34 @@ int ds4_session_create(ds4_session **out, ds4_engine *e, int ctx_size) {
         *out = s;
         return 0;
     }
+#ifdef DS4_ENABLE_TPU
+    if (e->backend == DS4_BACKEND_TPU) {
+        if (!e->tpu_engine) {
+            fprintf(stderr, "ds4: TPU engine is not initialized\n");
+            return 1;
+        }
+        ds4_session *s = xcalloc(1, sizeof(*s));
+        s->engine = e;
+        s->ctx_size = ctx_size;
+        s->prefill_cap = (uint32_t)ctx_size;
+        s->logits = xmalloc((size_t)DS4_N_VOCAB * sizeof(s->logits[0]));
+        s->sample_probs = xmalloc((size_t)DS4_N_VOCAB * sizeof(s->sample_probs[0]));
+        char tpu_err[256] = "";
+        if (ds4_tpu_session_create(&s->tpu_session, e->tpu_engine,
+                                   tpu_err, sizeof(tpu_err)) != 0) {
+            fprintf(stderr, "ds4: %s\n",
+                    tpu_err[0] ? tpu_err : "failed to create the TPU session");
+            ds4_session_free(s);
+            return 1;
+        }
+        if (!ds4_session_tp_register(s)) {
+            ds4_session_free(s);
+            return 1;
+        }
+        *out = s;
+        return 0;
+    }
+#endif
 #ifdef DS4_NO_GPU
     return 1;
 #else
@@ -82882,6 +83095,10 @@ void ds4_session_free(ds4_session *s) {
                 100.0 * (double)s->m5_mtp_accepted / (double)s->m5_mtp_cycles);
     }
     ds4_dist_session_free(s->distributed);
+#ifdef DS4_ENABLE_TPU
+    ds4_tpu_session_free(s->tpu_session);
+    s->tpu_session = NULL;
+#endif
     free(s->m5_verify_logits);
     if (ds4_session_is_cpu(s)) {
         if (s->m5_state_ready) {
@@ -82893,7 +83110,7 @@ void ds4_session_free(ds4_session *s) {
         }
     }
 #ifndef DS4_NO_GPU
-    else {
+    else if (!ds4_session_is_tpu(s)) {
 #ifdef DS4_HAS_MISTRAL5_GPU
         if (s->m5_graph_ready) {
             m5_graph_free(&s->m5_graph);
@@ -85248,6 +85465,56 @@ static int ds4_session_sync_internal(ds4_session *s, const ds4_tokens *prompt, c
         if (s->progress) s->progress(s->progress_ud, "prefill_chunk", prompt->len, prompt->len);
         return 0;
     }
+#ifdef DS4_ENABLE_TPU
+    if (ds4_session_is_tpu(s)) {
+        ds4_engine *e = s->engine;
+        if (!s->tpu_session || !e->tpu_engine) {
+            snprintf(err, errlen, "TPU session is not initialized");
+            return 1;
+        }
+        for (int i = 0; i < prompt->len; i++) {
+            if (prompt->v[i] < 0 || prompt->v[i] >= (int)DS4_N_VOCAB) {
+                snprintf(err, errlen,
+                         "token id %d at position %d is outside the vocabulary",
+                         prompt->v[i], i);
+                return 1;
+            }
+        }
+        if (ds4_session_cancelled(s)) {
+            snprintf(err, errlen, "interrupted");
+            return DS4_SESSION_SYNC_INTERRUPTED;
+        }
+        /* The host owns the tokenizer.  Render the configured stub text with
+         * the ordinary Qwen4 renderer so special tokens such as <tool_call>
+         * and thinking markers are recognized exactly as for other backends. */
+        ds4_tokens script = {0};
+        const char *stub_text = ds4_tpu_engine_stub_text(e->tpu_engine);
+        ds4_tokenize_rendered_chat(e, stub_text ? stub_text : "", &script);
+        const int script_rc = ds4_tpu_session_set_script(
+                s->tpu_session, script.v, script.len, err, errlen);
+        ds4_tokens_free(&script);
+        if (script_rc != 0) return 1;
+        if (ds4_session_cancelled(s)) {
+            snprintf(err, errlen, "interrupted");
+            return DS4_SESSION_SYNC_INTERRUPTED;
+        }
+        s->checkpoint.len = 0;
+        for (int i = 0; i < prompt->len; i++)
+            token_vec_push(&s->checkpoint, prompt->v[i]);
+        s->checkpoint_valid = true;
+        s->mtp_draft_valid = false;
+        s->greedy_splitkv_segment.len = 0;
+        s->greedy_splitkv_anchor_valid = false;
+        if (ds4_tpu_session_sync(s->tpu_session, prompt->len, s->logits,
+                                 DS4_N_VOCAB, err, errlen) != 0) {
+            s->checkpoint_valid = false;
+            return 1;
+        }
+        if (s->progress)
+            s->progress(s->progress_ud, "prefill_chunk", prompt->len, prompt->len);
+        return 0;
+    }
+#endif
 
 #ifdef DS4_NO_GPU
     (void)s;
@@ -87402,6 +87669,37 @@ static int ds4_session_eval_internal(ds4_session *s, int token, bool probe_mtp,
         (void)probe_mtp;
         return 0;
     }
+#ifdef DS4_ENABLE_TPU
+    if (ds4_session_is_tpu(s)) {
+        if (!s->tpu_session) {
+            if (errlen) snprintf(err, errlen, "TPU session is not initialized");
+            return 1;
+        }
+        if (!s->checkpoint_valid) {
+            if (errlen) snprintf(err, errlen, "TPU decode requires a valid checkpoint");
+            return 1;
+        }
+        if (token < 0 || token >= (int)DS4_N_VOCAB) {
+            if (errlen) snprintf(err, errlen,
+                                 "token id %d is outside the vocabulary", token);
+            return 1;
+        }
+        if (ds4_session_cancelled(s)) {
+            if (errlen) snprintf(err, errlen, "interrupted");
+            return 1;
+        }
+        s->checkpoint_valid = false;
+        if (ds4_tpu_session_eval(s->tpu_session, token, s->logits,
+                                 DS4_N_VOCAB, err, errlen) != 0) {
+            return 1;
+        }
+        token_vec_push(&s->checkpoint, token);
+        s->checkpoint_valid = true;
+        s->mtp_draft_valid = false;
+        (void)probe_mtp;
+        return 0;
+    }
+#endif
 #ifdef DS4_NO_GPU
     (void)s;
     (void)token;
@@ -95960,15 +96258,20 @@ void ds4_session_invalidate(ds4_session *s) {
     ds4_session_dspark_capture_invalidate(s);
     s->m5_argmax_valid = false;
     s->m5_rewind_end = 0;
+#ifdef DS4_ENABLE_TPU
+    if (s->tpu_session) ds4_tpu_session_reset(s->tpu_session);
+#endif
     if (s->m5_state_ready) mistral5_ref_state_reset(&s->m5_state);
 #ifndef DS4_NO_GPU
+    if (!ds4_session_is_tpu(s)) {
 #ifdef DS4_HAS_MISTRAL5_GPU
-    if (s->m5_graph_ready) m5_graph_reset(&s->m5_graph);
+        if (s->m5_graph_ready) m5_graph_reset(&s->m5_graph);
 #endif
 #ifdef DS4_HAS_DEEPSEEK41_GPU
-    if (s->ds41_graph_ready) ds41_graph_reset(&s->ds41_graph);
+        if (s->ds41_graph_ready) ds41_graph_reset(&s->ds41_graph);
 #endif
-    ds4_session_glm_reset_dense_cache(s);
+        ds4_session_glm_reset_dense_cache(s);
+    }
 #endif
 }
 

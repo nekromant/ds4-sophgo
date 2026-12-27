@@ -15891,11 +15891,12 @@ static ds4_backend parse_backend_arg(const char *s, const char *arg) {
     if (!strcmp(s, "cuda")) return DS4_BACKEND_CUDA;
 #endif
     if (!strcmp(s, "cpu")) return DS4_BACKEND_CPU;
+    if (!strcmp(s, "tpu")) return DS4_BACKEND_TPU;
     server_log(DS4_LOG_DEFAULT, "ds4-server: invalid %s value: %s", arg, s);
 #ifdef DS4_ROCM_BUILD
-    server_log(DS4_LOG_DEFAULT, "ds4-server: valid server backends are: metal, rocm, cpu");
+    server_log(DS4_LOG_DEFAULT, "ds4-server: valid server backends are: metal, rocm, cpu, tpu");
 #else
-    server_log(DS4_LOG_DEFAULT, "ds4-server: valid server backends are: metal, cuda, cpu");
+    server_log(DS4_LOG_DEFAULT, "ds4-server: valid server backends are: metal, cuda, cpu, tpu");
 #endif
     exit(2);
 }
@@ -16120,6 +16121,17 @@ static server_config parse_options(int argc, char **argv) {
             c.engine.backend = parse_backend_arg(need_arg(&i, argc, argv, arg), arg);
         } else if (!strcmp(arg, "--cpu")) {
             c.engine.backend = DS4_BACKEND_CPU;
+        } else if (!strcmp(arg, "--tpu")) {
+            c.engine.backend = DS4_BACKEND_TPU;
+        } else if (!strcmp(arg, "--tpu-stub")) {
+            c.engine.tpu_stub = true;
+        } else if (!strcmp(arg, "--tpu-stub-text")) {
+            c.engine.tpu_stub_text = need_arg(&i, argc, argv, arg);
+        } else if (!strcmp(arg, "--tpu-stub-delay-ms")) {
+            c.engine.tpu_stub_delay_ms =
+                parse_nonneg_int_arg(need_arg(&i, argc, argv, arg), arg);
+        } else if (!strcmp(arg, "--bmodel")) {
+            c.engine.bmodel_path = need_arg(&i, argc, argv, arg);
         } else {
             server_log(DS4_LOG_DEFAULT, "ds4-server: unknown option: %s", arg);
             usage(stderr, NULL);
@@ -16161,6 +16173,38 @@ static server_config parse_options(int argc, char **argv) {
     if (c.engine.tp.role == DS4_TP_WORKER) {
         server_log(DS4_LOG_DEFAULT,
                    "ds4-server: --role worker is a serving mode; start tensor-parallel workers with ./ds4");
+        exit(2);
+    }
+    if (c.engine.backend == DS4_BACKEND_TPU) {
+        if (c.engine.bmodel_path && c.engine.bmodel_path[0]) {
+            server_log(DS4_LOG_DEFAULT,
+                       "ds4-server: TPU bmodel execution is not implemented; "
+                       "use --tpu-stub without --bmodel");
+            exit(2);
+        }
+        if (!c.engine.tpu_stub) {
+            server_log(DS4_LOG_DEFAULT,
+                       "ds4-server: --tpu requires --tpu-stub until a bmodel executor is available");
+            exit(2);
+        }
+        if (c.engine.ssd_streaming || c.engine.tp.role != DS4_TP_NONE ||
+            c.engine.cuda_tensor_parallel ||
+            c.engine.distributed.role != DS4_DISTRIBUTED_NONE ||
+            c.gpu_vram_arg || c.gpu_devices_arg) {
+            server_log(DS4_LOG_DEFAULT,
+                       "ds4-server: TPU does not support --ssd-streaming, "
+                       "--tensor-parallel, distributed execution, or --gpu-vram");
+            exit(2);
+        }
+    } else if (c.engine.bmodel_path || c.engine.tpu_stub ||
+               c.engine.tpu_stub_text || c.engine.tpu_stub_delay_ms != 0) {
+        server_log(DS4_LOG_DEFAULT,
+                   "ds4-server: --bmodel and --tpu-* options require --tpu");
+        exit(2);
+    }
+    if (c.engine.tpu_stub_delay_ms != 0 && !c.engine.tpu_stub) {
+        server_log(DS4_LOG_DEFAULT,
+                   "ds4-server: --tpu-stub-delay-ms is only supported with --tpu-stub");
         exit(2);
     }
     return c;
