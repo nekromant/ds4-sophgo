@@ -29,6 +29,45 @@ an HF repo id the final component is used, so
 `Qwen/Qwen2.5-1.5B-Instruct` becomes `qwen2.5-1.5b-instruct`.  An explicit
 `--out` overrides the directory.
 
+## Qwen4 artifacts (M3)
+
+The output layout is unchanged.  A Qwen4 manifest adds only optional sections,
+so M1/M2 manifests remain valid:
+
+```text
+model.hyper_connection: {count, low_rank, dim, mixer}
+model.ple: {hf_layer_ids, trunk_index, ngram_size, heads_per_ngram, num_heads,
+            head_dim, conv_kernel, eos_token_id, head_offsets, head_vocab_sizes,
+            layer_multipliers, runtime_gather_required,
+            table: {tensor_pattern, gguf_tensor, shard_count, rows, head_dim,
+                    row_bytes, dtype, bytes, present, included}}
+model.qsa: {mode="dense_fallback", exact=false, budget, compress_ratio,
+            query_heads, kv_heads, head_dim, indexer_weights_included=false,
+            reason}
+model.mtp: {declared, num_hidden_layers, weights_present, deferred, reason}
+source.weight_identity: "exact_finetune" | "base_or_other" | "unknown"
+source.exact_finetune: bool
+source.external_table: {...}
+kv.ple_state_bytes / kv.ple_history_shape
+comparison.self_check: {status, expected_nets, issues, roles, block_width,
+                        qsa_approximation, table_included}
+```
+
+`comparison.self_check` is the hard gate when no Qwen4 bmodel reference exists.
+`comparison.structural` is `skipped` with the missing-reference reason and the
+self-check must pass.  The comparison also records
+`qsa.mode="dense_fallback"`, `qsa.exact=false`, `qsa_approximation=true`, and the
+2048-token limitation.  MTP is reference-only; no MTP/verify net is planned.
+
+The Qwen4 compact `tokenizer.gguf` is metadata-only:
+`general.architecture="qwen4exp"`, `tokenizer.ggml.pre="qwen4"`,
+`n_tensors=0`, no tensor payload, no PLE table.  `--tokenizer-gguf` copies the
+authoritative GGUF records; the HF fallback requires
+`tokenizer-compat/tokenizer.json` and records `tokenizer_source="hf_compat"`.
+`ds4 --inspect --tpu` may reject the metadata-only artifact; the exact result
+and `ds4_metadata_mode_required=true` are recorded and `config/` remains the
+fallback.
+
 ## `manifest.json` v1
 
 The manifest is written after a conversion and is **never accepted as CLI

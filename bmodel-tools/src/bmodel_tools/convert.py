@@ -17,7 +17,13 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import defaults, info, manifest, memory, source
-from .errors import CombineError, ComparisonError, CompileError
+from .errors import (
+    CombineError,
+    ComparisonError,
+    CompileError,
+    Qwen4GGUFWeightsNotImplemented,
+    SourceResolutionError,
+)
 
 OUTPUT_BMODEL_NAME = manifest.BMODEL_FILENAME
 OUTPUT_TOKENIZER_GGUF_NAME = manifest.TOKENIZER_GGUF_FILENAME
@@ -65,6 +71,8 @@ class ConversionOptions:
     combine_mode: str = "auto"
     probe_only: bool = False
     reference_base_model: bool | None = None
+    tokenizer_gguf: str | None = None
+    ple_table: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -82,6 +90,8 @@ class ConversionOptions:
             "combine_mode": self.combine_mode,
             "probe_only": self.probe_only,
             "reference_base_model": self.reference_base_model,
+            "tokenizer_gguf": self.tokenizer_gguf,
+            "ple_table": self.ple_table,
         }
 
 
@@ -142,13 +152,34 @@ def create_plan(
     output_dir: str | None = None,
     validation: bool | None = None,
     resume: bool | None = None,
+    history_kv: bool | None = None,
     snapshot_download: Callable[..., str] | None = None,
     stages: tuple[int, ...] | None = None,
     source_quant: str = "auto",
     preflight: bool = True,
 ) -> ConversionPlan:
+    if (
+        source_name == source.QWEN4_GGUF_REPO
+        or (file is not None and "qwen4" in str(file).lower())
+    ) and not Path(source_name).expanduser().exists():
+        raise Qwen4GGUFWeightsNotImplemented(
+            "qwen4exp GGUF weight conversion is not implemented in M3; the public "
+            "GGUF is metadata/tokenizer/table only. Use the HF BF16 source "
+            f"({source.QWEN4_SWIFT_REPO}) or fetch the header locally for --info."
+        )
     preference = source.source_preference(source_quant)
     candidate = source.preferred_source(source_name, preference)
+    if (
+        candidate is None
+        and source_name == source.QWEN4_SWIFT_REPO
+        and preference in ("gptq", "autoround")
+    ):
+        raise SourceResolutionError(
+            f"no exact-finetune Qwen4 {preference} source is pinned; the Swift "
+            "finetune resolves to BF16 with --source-quant auto|bf16, and the base "
+            "or another pre-quantized repo must be passed explicitly instead of "
+            "being substituted silently"
+        )
     effective_source = source_name
     effective_file = file
     if candidate is not None:
@@ -162,7 +193,35 @@ def create_plan(
         snapshot_download=snapshot_download,
         compute_hashes=False,
     )
+    if candidate is not None:
+        if candidate.get("weight_identity"):
+            resolved.weight_identity = str(candidate["weight_identity"])
+        if candidate.get("exact_finetune") is not None:
+            resolved.exact_finetune = bool(candidate["exact_finetune"])
+        if candidate.get("metadata_only"):
+            resolved.metadata_only = True
     model = info.load_model_info(resolved)
+    if model.is_qwen4:
+        ple = dict(model.ple or {})
+        table = dict(ple.get("table") or {})
+        if resolved.external_table is not None:
+            table.update(resolved.external_table)
+            table["included"] = False
+        elif resolved.gguf_path is not None:
+            table.setdefault("present", False)
+        ple["table"] = table
+        model = replace(
+            model,
+            ple=ple,
+            mtp_weights_present=resolved.mtp_weights_present,
+            mtp_deferred=bool(model.mtp_num_hidden_layers),
+            mtp_reason=(
+                "M3 Qwen4 graph does not implement MTP; upstream v1 also rejects "
+                "MTP with history KV"
+                if model.mtp_num_hidden_layers
+                else None
+            ),
+        )
     policy = defaults.resolve_policy(
         model,
         chip=chip,
@@ -173,6 +232,7 @@ def create_plan(
         output_dir=output_dir,
         validation=validation,
         resume=resume,
+        history_kv=history_kv,
         source_slug=defaults.slug_from_source(effective_source),
         source_quant=resolved.quantization,
         stages=stages,
@@ -293,8 +353,17 @@ def _source_provenance(resolved: source.ResolvedSource) -> dict[str, Any]:
             for path in sorted(root.glob(pattern)):
                 if path.is_file():
                     files[path.name] = source.sha256_file(path)
+        table_shards = source.qwen4_table_shard_files(root)
         for path in sorted(root.glob("*.safetensors")):
             if not path.is_file():
+                continue
+            # The PLE table shards are recorded by identity in the manifest and
+            # are never hashed or copied by default.
+            if (
+                path.name in table_shards
+                or "ngram_embedding" in path.name
+                or "per_layer_token_embd" in path.name
+            ):
                 continue
             weight_shards.append(
                 {
@@ -309,24 +378,84 @@ def _source_provenance(resolved: source.ResolvedSource) -> dict[str, Any]:
     return {"files": files, "weight_shards": weight_shards}
 
 
+def _verify_qwen4_tokenizer_gguf(path: Path) -> None:
+    from .gguf_writer import read_gguf
+
+    document = read_gguf(path, read_tensors=True)
+    if document.n_tensors != 0:
+        raise CompileError(
+            f"compact Qwen4 tokenizer GGUF {path} has {document.n_tensors} tensors; "
+            "expected n_tensors=0"
+        )
+    metadata = document.metadata
+    if metadata.get("general.architecture") != "qwen4exp":
+        raise CompileError(
+            f"compact Qwen4 tokenizer GGUF {path} has architecture "
+            f"{metadata.get('general.architecture')!r}"
+        )
+    tokens = metadata.get("tokenizer.ggml.tokens")
+    if not isinstance(tokens, (list, tuple)) or not tokens:
+        raise CompileError(f"compact Qwen4 tokenizer GGUF {path} has no tokenizer tokens")
+    if len(tokens) > 248320:
+        raise CompileError(
+            f"compact Qwen4 tokenizer GGUF {path} has {len(tokens)} tokens; "
+            "expected at most 248320"
+        )
+    if any("per_layer_token_embd" in tensor.name for tensor in document.tensors):
+        raise CompileError(
+            f"compact Qwen4 tokenizer GGUF {path} unexpectedly contains the PLE table"
+        )
+
+
 def _write_tokenizer_and_config(
     plan: ConversionPlan,
     output_dir: Path,
     *,
     stream: TextIO,
-) -> tuple[Path, Path | None]:
+    options: ConversionOptions | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[Path, Path | None, str]:
     from .gguf_writer import (
         copy_hf_config,
+        copy_qwen4_tokenizer_gguf,
         synthesize_hf_tokenizer_gguf,
         write_compact_gguf,
     )
 
+    options = options or ConversionOptions()
+    environment = dict(env or os.environ)
     tokenizer_path = output_dir / OUTPUT_TOKENIZER_GGUF_NAME
     config_dir: Path | None = None
+    qwen4 = plan.model.is_qwen4
+
+    tokenizer_gguf = (
+        options.tokenizer_gguf
+        or environment.get("BMODEL_TOOLS_QWEN4_TOKENIZER_GGUF")
+    )
+    if qwen4 and tokenizer_gguf:
+        source_path = Path(tokenizer_gguf).expanduser()
+        if not source_path.is_file():
+            raise CompileError(f"--tokenizer-gguf does not exist: {source_path}")
+        copy_qwen4_tokenizer_gguf(source_path, tokenizer_path)
+        _verify_qwen4_tokenizer_gguf(tokenizer_path)
+        stream.write(
+            f"  tokenizer.gguf: compact qwen4exp copy of {source_path} "
+            "(n_tensors=0, table excluded)\n"
+        )
+        return tokenizer_path, None, "qwen4exp_gguf"
+
     if plan.resolved.gguf_path is not None:
+        if qwen4:
+            copy_qwen4_tokenizer_gguf(plan.resolved.gguf_path, tokenizer_path)
+            _verify_qwen4_tokenizer_gguf(tokenizer_path)
+            stream.write(
+                f"  tokenizer.gguf: compact qwen4exp copy of {plan.resolved.gguf_path} "
+                "(n_tensors=0, table excluded)\n"
+            )
+            return tokenizer_path, None, "qwen4exp_gguf"
         write_compact_gguf(plan.resolved.gguf_path, tokenizer_path)
         stream.write(f"  tokenizer.gguf: compact copy of {plan.resolved.gguf_path}\n")
-        return tokenizer_path, None
+        return tokenizer_path, None, "gguf_compact"
 
     config_dir = output_dir / OUTPUT_CONFIG_DIR_NAME
     result = synthesize_hf_tokenizer_gguf(
@@ -335,15 +464,23 @@ def _write_tokenizer_and_config(
         model_info=plan.model,
         context_length=plan.policy.ctx,
     )
+    if qwen4:
+        _verify_qwen4_tokenizer_gguf(tokenizer_path)
     copied = copy_hf_config(plan.resolved.root, config_dir)
     for warning in result.warnings:
         stream.write(f"  warning: {warning}\n")
     stream.write(
         f"  tokenizer.gguf: vocab={result.vocab_size} merges={result.merges} "
-        f"chat_template={result.chat_template_present} tensors=0\n"
+        f"chat_template={result.chat_template_present} tensors=0 "
+        f"source={result.tokenizer_source}\n"
     )
+    if qwen4 and result.tokenizer_source == "hf_compat":
+        stream.write(
+            "  warning: tokenizer_source=hf_compat; ds4 tokenizer parity is not "
+            "proven, pass --tokenizer-gguf for the authoritative qwen4exp tokenizer\n"
+        )
     stream.write(f"  config/: copied {len(copied)} files\n")
-    return tokenizer_path, config_dir
+    return tokenizer_path, config_dir, result.tokenizer_source
 
 
 def _verify_bmodels(tasks: list[Any], adapter: Any) -> None:
@@ -407,6 +544,7 @@ def _stage_record(
                 "inspection": "model_tool --info/--print",
                 "structural": document.get("structural", {}).get("status"),
                 "reference_scope": document.get("reference_scope"),
+                "self_check": (document.get("self_check") or {}).get("status"),
                 "comparison": str(result.comparison_path),
             }
         )
@@ -838,6 +976,35 @@ def _existing_ancestor(path: Path) -> Path:
     return candidate
 
 
+def _qwen4_source_bytes(plan: ConversionPlan) -> int:
+    from .source import (
+        QWEN4_GGUF_BYTES,
+        QWEN4_GGUF_REPO,
+        QWEN4_HF_BYTES,
+        QWEN4_SWIFT_REPO,
+    )
+
+    resolved = plan.resolved
+    if resolved.gguf_path is not None:
+        if resolved.kind == "hf_repo" and resolved.id == QWEN4_GGUF_REPO:
+            return QWEN4_GGUF_BYTES
+        try:
+            return int(Path(resolved.gguf_path).stat().st_size)
+        except OSError:
+            return QWEN4_GGUF_BYTES
+    if resolved.kind == "hf_repo" and resolved.id == QWEN4_SWIFT_REPO:
+        return QWEN4_HF_BYTES
+    total = 0
+    try:
+        for pattern in ("*.safetensors", "*.json", "tokenizer*"):
+            for path in Path(resolved.root).glob(pattern):
+                if path.is_file():
+                    total += path.stat().st_size
+    except OSError:
+        return 0
+    return total
+
+
 def stage_preflight(
     plan: ConversionPlan,
     *,
@@ -893,6 +1060,17 @@ def stage_preflight(
                 f"BMODEL_TOOLS_MAX_HOST_RSS_GB is not numeric: {max_rss_gb!r}"
             ) from exc
 
+    qwen4 = bool(getattr(plan.model, "is_qwen4", False))
+    qwen4_required = None
+    qwen4_source = None
+    recommended_disk = None
+    recommended_ram = None
+    if qwen4:
+        qwen4_source = _qwen4_source_bytes(plan)
+        qwen4_required = int(qwen4_source + artifact_bytes + temp_bytes)
+        recommended_disk = max(int(qwen4_required * 1.15), 160 * memory.GIB)
+        recommended_ram = 32 * memory.GIB
+
     result: dict[str, Any] = {
         "ctx": plan.policy.ctx,
         "free_disk_bytes": free_bytes,
@@ -903,10 +1081,40 @@ def stage_preflight(
         "host_available_bytes": available_memory,
         "host_required_bytes": host_required,
         "device": device,
+        "qwen4_source_bytes": qwen4_source,
+        "qwen4_required_disk_bytes": qwen4_required,
+        "recommended_disk_bytes": recommended_disk,
+        "recommended_ram_bytes": recommended_ram,
         "ok": True,
         "reason": None,
     }
-    if free_bytes < min_free_bytes:
+    if qwen4 and qwen4_required is not None and free_bytes < qwen4_required:
+        result["ok"] = False
+        result["reason"] = (
+            "Qwen4 needs about "
+            f"{memory.format_bytes(qwen4_required)} free disk for the source, "
+            "per-layer artifacts, and temporary weights (measured free: "
+            f"{memory.format_bytes(free_bytes)}); the HF 8K path recommends at least "
+            f"{memory.format_bytes(recommended_disk or qwen4_required)} free and "
+            f"{memory.format_bytes(recommended_ram or 0)} RAM"
+        )
+    elif (
+        qwen4
+        and plan.policy.ctx >= 8192
+        and qwen4_source
+        and qwen4_source >= 100 * 1024**3
+        and available_memory is not None
+        and recommended_ram is not None
+        and available_memory < recommended_ram
+    ):
+        result["ok"] = False
+        result["reason"] = (
+            "the full Qwen4 8K HF path recommends at least "
+            f"{memory.format_bytes(recommended_ram)} RAM (measured available: "
+            f"{memory.format_bytes(available_memory or 0)}); lower the context or "
+            "run on a larger host"
+        )
+    elif free_bytes < min_free_bytes:
         result["ok"] = False
         result["reason"] = (
             f"free disk {memory.format_bytes(free_bytes)} is below the configured "
@@ -1100,12 +1308,149 @@ def _run_ds4_inspect(
     if not accepted:
         result["limitation"] = (
             "ds4 config_validate_model() does not dispatch the compact metadata "
-            "architecture (qwen2 or qwen35moe); the compact GGUF is expected to be "
-            "rejected. config/ fallback was emitted; a metadata-only ds4 inspect "
-            "mode is a separate follow-up."
+            "architecture (qwen2, qwen35moe, or qwen4exp); the compact GGUF is "
+            "expected to be rejected. config/ fallback was emitted; a metadata-only "
+            "ds4 inspect mode is a separate follow-up."
         )
         result["ds4_metadata_mode_required"] = True
     return result
+
+
+def qwen4_plan_self_check(
+    model: info.ModelInfo,
+    plan: info.NetPlan,
+    inspection: Any,
+    *,
+    qsa: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Hard structural gate for a Qwen4 artifact with no bmodel reference."""
+
+    from .compiler.recipe import classify_net
+
+    issues: list[str] = []
+    expected = {net.name: net for net in plan.nets}
+    observed = {net.name: net for net in inspection.nets}
+    expected_nets = len(expected)
+    if len(observed) != expected_nets:
+        issues.append(
+            f"inspected {len(observed)} nets; the resolved Qwen4 plan has {expected_nets}"
+        )
+    for name in expected:
+        if name not in observed:
+            issues.append(f"missing planned net {name}")
+    for name in observed:
+        if name not in expected:
+            issues.append(f"unexpected net {name} in the Qwen4 artifact")
+    for name, spec in expected.items():
+        net = observed.get(name)
+        if net is None:
+            continue
+        expected_inputs = [tensor.name for tensor in spec.inputs]
+        expected_outputs = [tensor.name for tensor in spec.outputs]
+        observed_inputs = [tensor.name for tensor in net.inputs]
+        observed_outputs = [tensor.name for tensor in net.outputs]
+        if observed_inputs != expected_inputs:
+            issues.append(
+                f"{name} inputs {observed_inputs} do not match the plan {expected_inputs}"
+            )
+        if observed_outputs != expected_outputs:
+            issues.append(
+                f"{name} outputs {observed_outputs} do not match the plan {expected_outputs}"
+            )
+            continue
+        for direction, expected_tensors, observed_tensors in (
+            ("input", spec.inputs, net.inputs),
+            ("output", spec.outputs, net.outputs),
+        ):
+            for expected_tensor, observed_tensor in zip(
+                expected_tensors, observed_tensors, strict=False
+            ):
+                if list(expected_tensor.shape) != list(observed_tensor.shape):
+                    issues.append(
+                        f"{name} {direction} {observed_tensor.name} shape "
+                        f"{list(observed_tensor.shape)} does not match the plan "
+                        f"{list(expected_tensor.shape)}"
+                    )
+
+    roles: dict[str, int] = {}
+    for name in observed:
+        role = classify_net(name)
+        if role is None:
+            issues.append(f"unrecognized net role for {name}")
+            continue
+        roles[role] = roles.get(role, 0) + 1
+    if roles.get("prefill_ple", 0) != 1:
+        issues.append("expected exactly one prefill_ple net at layer 1")
+    if roles.get("decode_ple", 0) != 1:
+        issues.append("expected exactly one decode_ple net at layer 1")
+    for name in observed:
+        if (name.startswith("ple_") or name.startswith("ple_cache_")) and name not in (
+            "ple_1",
+            "ple_cache_1",
+        ):
+            issues.append(f"PLE net {name} is not at trunk layer 1")
+    expected_full = model.full_attention_layers()
+    observed_kv = {
+        int(name.rsplit("_", 1)[-1])
+        for name in observed
+        if name.startswith("block_kv_") and name.rsplit("_", 1)[-1].isdigit()
+    }
+    if observed_kv != set(expected_full):
+        issues.append(
+            "block_kv layers "
+            f"{sorted(observed_kv)} do not match the full-attention layers "
+            f"{list(expected_full)}"
+        )
+    hc_dim = int((model.hyper_connection or {}).get("dim") or model.hidden_size * 4)
+    for name, net in observed.items():
+        if not name.startswith("block_"):
+            continue
+        input_states = next((t for t in net.inputs if t.name == "input_states"), None)
+        if input_states is None or list(input_states.shape) != [1, net_seq_len_value(net), hc_dim]:
+            issues.append(f"{name} input_states is not [1,T,{hc_dim}]")
+        position = next((t for t in net.inputs if t.name == "position_ids"), None)
+        if position is not None and position.shape[0] != 4:
+            issues.append(f"{name} position_ids is not [4,T]")
+        if name == "lm_head":
+            continue
+    lm_head = observed.get("lm_head")
+    if lm_head is None:
+        issues.append("missing lm_head")
+    else:
+        tensor = next((t for t in lm_head.inputs if t.name == "input_states"), None)
+        if tensor is None or tensor.shape[-1] != hc_dim:
+            issues.append(f"lm_head input_states is not {hc_dim}-wide")
+    forbidden = ("ple_embedding.ngram_embedding", "per_layer_token_embd")
+    for name, net in observed.items():
+        for tensor in [*net.inputs, *net.outputs]:
+            if any(marker in tensor.name for marker in forbidden):
+                issues.append(f"{name} contains the external PLE table tensor {tensor.name}")
+    qsa_section = dict(qsa or model.qsa or {})
+    if qsa_section.get("mode") != "dense_fallback":
+        issues.append("qsa.mode is not dense_fallback")
+    if qsa_section.get("exact") is not False:
+        issues.append("qsa.exact is not false")
+    if qsa_section.get("indexer_weights_included") is not False:
+        issues.append("qsa.indexer_weights_included is not false")
+    return {
+        "status": "pass" if not issues else "fail",
+        "expected_nets": expected_nets,
+        "issues": issues,
+        "roles": roles,
+        "block_width": hc_dim,
+        "qsa_approximation": (
+            "dense-prefix gated GQA over history; exact only up to the "
+            f"{qsa_section.get('budget', 2048)}-token QSA budget"
+        ),
+        "table_included": False,
+    }
+
+
+def net_seq_len_value(net: Any) -> int:
+    for tensor in net.inputs:
+        if tensor.name == "input_states" and len(tensor.shape) >= 2:
+            return int(tensor.shape[1])
+    return 1
 
 
 def _compile_section(
@@ -1180,6 +1525,21 @@ def run_convert(
     output.write("\n\nConversion pipeline:\n")
     output.write(f"  output: {plan.policy.output_dir}\n")
     output.flush()
+
+    # Qwen4 M3 supports the HF weight path.  The public qwen4exp GGUF is a
+    # metadata/tokenizer/table source; direct weight conversion fails typed after
+    # metadata/tokenizer-option resolution and before any output directory exists.
+    if plan.model.is_qwen4 and plan.resolved.gguf_path is not None:
+        tokenizer_option = options.tokenizer_gguf or environment.get(
+            "BMODEL_TOOLS_QWEN4_TOKENIZER_GGUF"
+        )
+        if tokenizer_option and not Path(tokenizer_option).expanduser().is_file():
+            raise CompileError(f"--tokenizer-gguf does not exist: {tokenizer_option}")
+        output.write(
+            "  source: qwen4exp GGUF metadata/tokenizer/table only; "
+            "weight conversion is not implemented in M3\n"
+        )
+        source.reject_qwen4_gguf_weight_conversion(plan.resolved.gguf_path)
 
     # 1. Probe before creating any output directory.
     if adapter is not None:
@@ -1318,7 +1678,9 @@ def run_convert(
     state_path = output_dir / RESUME_STATE_NAME
 
     # 3. Tokenizer + config are produced before compiler streaming.
-    tokenizer_path, config_dir = _write_tokenizer_and_config(plan, output_dir, stream=output)
+    tokenizer_path, config_dir, tokenizer_source = _write_tokenizer_and_config(
+        plan, output_dir, stream=output, options=options, env=environment
+    )
 
     # 4. Instantiate the converter and load the real recipe (num_core).
     if adapter is None:
@@ -1630,6 +1992,15 @@ def run_convert(
     # 6b. Hash the source now, then optionally delete the weight shards when the
     # operator explicitly trades resumability for the final-combine disk peak.
     provenance = _source_provenance(plan.resolved)
+    if plan.model.is_qwen4 and options.ple_table:
+        table = dict(plan.resolved.external_table or {})
+        table.setdefault("shard_count", source.QWEN4_TABLE_SHARDS)
+        table.setdefault("rows", source.QWEN4_TABLE_ROWS)
+        table.setdefault("head_dim", source.QWEN4_TABLE_HEAD_DIM)
+        table.setdefault("bytes", source.QWEN4_TABLE_BYTES)
+        table["local_path"] = str(Path(options.ple_table).expanduser())
+        table["included"] = False
+        plan.resolved.external_table = table
     delete_source = environment.get("BMODEL_TOOLS_DELETE_SOURCE_AFTER_LAYERS") == "1"
     if delete_source and provenance.get("weight_shards"):
         root = Path(plan.resolved.root)
@@ -1865,6 +2236,19 @@ def run_convert(
         )
         net_entries.append(entry)
 
+    qwen4_self_check = None
+    if plan.model.is_qwen4:
+        qwen4_self_check = qwen4_plan_self_check(
+            plan.model, resolved_plan, inspection, qsa=plan.model.qsa
+        )
+        output.write(
+            "  Qwen4 plan self-check: "
+            f"{qwen4_self_check['status']} "
+            f"({qwen4_self_check['expected_nets']} expected nets)\n"
+        )
+        for issue in qwen4_self_check["issues"]:
+            output.write(f"    issue: {issue}\n")
+
     # 9. Manifest.
     finished_at = utc_now()
     flags = []
@@ -1927,11 +2311,16 @@ def run_convert(
     if qwen_profile.mtp:
         mtp_section = dict(qwen_profile.mtp)
         mtp_section["weights_present"] = plan.resolved.mtp_weights_present
-        mtp_section["deferred"] = bool(plan.policy.history_kv)
+        mtp_section["deferred"] = bool(plan.policy.history_kv) or plan.model.is_qwen4
         mtp_section["reason"] = (
-            "upstream tpu_mlir==1.31 rejects --mtp together with --use_history_kv"
-            if plan.policy.history_kv
-            else None
+            "M3 Qwen4 graph does not implement MTP; upstream v1 also rejects MTP "
+            "with history KV"
+            if plan.model.is_qwen4
+            else (
+                "upstream tpu_mlir==1.31 rejects --mtp together with --use_history_kv"
+                if plan.policy.history_kv
+                else None
+            )
         )
     reference_section = None
     if reference_profile is not None:
@@ -2039,8 +2428,21 @@ def run_convert(
     comparison_document["reference_ctx"] = structural.reference_ctx
     comparison_document["layer_types"] = list(structural.layer_types)
     comparison_document["reference_only"] = list(structural.reference_only)
+    comparison_document["tokenizer_source"] = tokenizer_source
     if qwen_profile.moe is not None:
         comparison_document["moe"] = dict(qwen_profile.moe)
+    if plan.model.is_qwen4:
+        comparison_document["self_check"] = qwen4_self_check
+        comparison_document["qsa"] = dict(plan.model.qsa or {})
+        comparison_document["mtp"] = {
+            "declared": int(plan.model.mtp_num_hidden_layers) >= 1,
+            "num_hidden_layers": int(plan.model.mtp_num_hidden_layers),
+            "weights_present": plan.resolved.mtp_weights_present,
+            "deferred": bool(plan.model.mtp_num_hidden_layers),
+            "reason": plan.model.mtp_reason,
+        }
+        comparison_document["qsa_approximation"] = True
+        comparison_document["dense_prefix_only"] = True
     comparison_document["numeric"]["kld_status"] = "skipped"
     comparison_document["numeric"]["kld_reason"] = (
         "top-k lm_head exposes no logits"
@@ -2053,22 +2455,35 @@ def run_convert(
     write_comparison(comparison_document, comparison_path)
     output.write(f"  comparison: {comparison_path}\n")
 
+    self_check_failed = (
+        qwen4_self_check is not None and qwen4_self_check["status"] != "pass"
+    )
     stage_entry = {
-        "status": "complete",
+        "status": "failed" if self_check_failed else "complete",
         "bmodel_bytes": combine_size,
         "bmodel_sha256": comparison_document["target"]["sha256"],
         "inspection": "model_tool --info/--print",
         "structural": structural.status,
         "reference_scope": structural.reference_scope,
-        "reason": None,
-    }
-    manifest_document["stages"] = {str(plan.policy.ctx): stage_entry}
-    manifest_document["comparison"] = {
-        "status": (
-            "disabled"
-            if reference_profile is None
-            else ("pass" if structural.passed else "fail")
+        "reason": (
+            "Qwen4 plan self-check failed: "
+            + "; ".join(qwen4_self_check["issues"])
+            if self_check_failed
+            else None
         ),
+    }
+    if qwen4_self_check is not None:
+        stage_entry["self_check"] = qwen4_self_check["status"]
+    manifest_document["stages"] = {str(plan.policy.ctx): stage_entry}
+    comparison_status = (
+        "disabled"
+        if reference_profile is None
+        else ("pass" if structural.passed else "fail")
+    )
+    if qwen4_self_check is not None:
+        comparison_status = "pass" if qwen4_self_check["status"] == "pass" else "fail"
+    manifest_document["comparison"] = {
+        "status": comparison_status,
         "structural": structural.status,
         "numeric_smoke": numeric.status,
         "numeric_backend": numeric.backend,
@@ -2076,7 +2491,13 @@ def run_convert(
         "report_path": OUTPUT_COMPARISON_NAME,
         "capacity_checked": structural.capacity_checked,
         "reference_scope": structural.reference_scope,
+        "tokenizer_source": tokenizer_source,
     }
+    if qwen4_self_check is not None:
+        manifest_document["comparison"]["self_check"] = qwen4_self_check
+    if plan.model.is_qwen4:
+        manifest_document["comparison"]["qsa"] = dict(plan.model.qsa or {})
+        manifest_document["comparison"]["mtp"] = comparison_document["mtp"]
     if ds4_result is not None:
         manifest_document["comparison"]["ds4_inspect"] = (
             "accepted" if ds4_result.get("accepted") else "rejected"
@@ -2103,6 +2524,10 @@ def run_convert(
     failure = report.failure_reason(require_numeric=options.require_numeric)
     if failure is not None:
         raise ComparisonError(failure)
+    if self_check_failed:
+        raise ComparisonError(
+            "Qwen4 plan self-check failed: " + "; ".join(qwen4_self_check["issues"])
+        )
 
     return ConversionResult(
         output_dir=output_dir,

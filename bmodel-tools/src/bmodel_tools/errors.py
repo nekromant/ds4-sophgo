@@ -37,6 +37,16 @@ class SourceResolutionError(BmodelToolsError):
     exit_code = EXIT_SOURCE
 
 
+class Qwen4GGUFWeightsNotImplemented(SourceResolutionError):
+    """The M3 Qwen4 route supports the HF weight path only.
+
+    The public ``qwen4exp`` GGUF is the metadata/tokenizer/table source.  Direct
+    weight conversion from it is a separate loader/quant-mapping project.
+    """
+
+    exit_code = EXIT_SOURCE
+
+
 class PolicyError(BmodelToolsError):
     """The requested or derived policy is contradictory or unsupported."""
 

@@ -26,6 +26,29 @@ Host requirements:
 The host path must remain installable on Python 3.13.  `tpu_mlir` is not part of
 this environment and must not be added to `requirements.txt`.
 
+## Qwen4 environment and disk (M3)
+
+Host `--info`/`--download` parse Qwen4 HF configs and `qwen4exp` GGUF metadata.
+The public GGUF path reads only key/value metadata; it never downloads or hashes
+the 40,960,917,504-byte table payload as a side effect.  Host tests are
+network-free and device-free.
+
+Qwen4 conversion still requires Python 3.10 + `tpu_mlir==1.31`.  Source/disk
+sizes:
+
+| Path | Source | Peak before combine |
+|---|---:|---:|
+| HF Swift BF16 | 113.6 GB (33 shards) | measured ~128 GiB required; >=160 GiB recommended |
+| Public GGUF `Q4_K-Routed-BF16.gguf` | 61.7 GiB incl. table | metadata/tokenizer/table only in M3 |
+| Public GGUF without table (identified, not implemented) | ~25.3 GB | `qwen4exp` GGUF weight reader is a follow-up |
+| External PLE table | 40,960,917,504 bytes (38.15 GiB) | host/SSD only, never in the bmodel |
+| Qwen4 8K bmodel estimate | — | ~20.7 GB device total (table excluded) |
+
+The apply host measured 61.67 GiB free disk and ~12.5 GiB available RAM; the HF
+8K preflight requires ~128 GiB and recommends 160 GiB + 32 GiB RAM, so the full
+8K stage is recorded `not_attempted` with the measured reason.  The 256K/1M
+stages are not claimed in M3.
+
 ## Compiler environment: `--convert`
 
 Conversion requires exactly Python 3.10 because `tpu_mlir` declares
@@ -287,3 +310,35 @@ python scripts/combine_tree.py \
 The shim intercepts only large allocations; it is built with `build.sh` and
 does not replace or link against the compiler.  Set `FILE_BACKED_MALLOC_DIR` to
 a disk with room for the output; the temp files are unlinked immediately.
+
+### Qwen4 mini compiler proof (M3, measured)
+
+The real pinned-wheel lowering was proven in `bmodel-tpu:m1` with a 4-layer
+mini Qwen4 HF fixture at `ctx=128`, `chunk=64`, history KV on, workers 1.  The
+result is a real 8,290,304-byte `model.bmodel` with 14 nets and a passing plan
+self-check.
+
+That image needs a small runtime preparation for `model_deploy.py`/PPL:
+
+```bash
+apt-get update
+apt-get install -y libexpat1 cmake
+pip install flatbuffers pytest
+# The image's third_party libc/libm/libstdc++/libgcc_s are older than the host
+# system and shadow it under the wheel's LD_LIBRARY_PATH.  Remove them so the
+# system libraries are used by model_deploy.py's child processes.
+for f in libc.so.6 libm.so.6 libstdc++.so.6 libgcc_s.so.1; do
+  rm -f /usr/local/lib/python3.10/site-packages/tpu_mlir/lib/third_party/$f
+done
+ldconfig
+```
+
+The conversion then runs with:
+
+```bash
+BMODEL_TOOLS_RUN_INTEGRATION=1 python -m pytest -q \
+  tests/test_integration_qwen4.py::test_mini_qwen4_conversion_is_compiler_gated
+```
+
+A missing `cmake`/`libexpat`/`flatbuffers` or the older bundled libc is a named
+skip; an op/shape lowering failure is a hard failure, not a skip.

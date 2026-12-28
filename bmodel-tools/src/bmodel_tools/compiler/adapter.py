@@ -20,8 +20,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from ..errors import CompileError, CompilerAdapterError
-from ..info import FULL_ATTENTION, HYBRID_MODEL_TYPES
-from .recipe import DeployRecipe
+from ..info import FULL_ATTENTION, HYBRID_MODEL_TYPES, QWEN4_MODEL_TYPES
+from .recipe import PLE_LAYER, DeployRecipe
 
 DENSE_MODEL_TYPES = ("qwen2", "qwen3", "llama", "minicpm", "qwen2_moe", "qwen2_5_vl")
 
@@ -32,6 +32,12 @@ REQUIRED_CONVERTER_METHODS = (
     "gen_block_mlir",
     "use_small_mask",
 )
+QWEN4_CONVERTER_MODULE = "bmodel_tools.compiler.qwen4.converter"
+QWEN4_CONVERTER_CLASS = "Qwen4Converter"
+
+
+def is_qwen4_model_type(model_type: str) -> bool:
+    return str(model_type).lower() in QWEN4_MODEL_TYPES
 
 
 @contextlib.contextmanager
@@ -51,6 +57,10 @@ def is_hybrid_model_type(model_type: str) -> bool:
 def build_args(recipe: DeployRecipe, *, source_dir: Path, output_dir: Path) -> SimpleNamespace:
     profile = recipe.profile
     hybrid = is_hybrid_model_type(profile.model_type) or profile.is_hybrid
+    qwen4 = bool(getattr(profile, "is_qwen4", False)) or is_qwen4_model_type(profile.model_type)
+    hc = profile.hyper_connection or {}
+    ple = profile.ple or {}
+    qsa = profile.qsa or {}
     return SimpleNamespace(
         model_path=str(source_dir),
         seq_length=profile.ctx,
@@ -88,6 +98,23 @@ def build_args(recipe: DeployRecipe, *, source_dir: Path, output_dir: Path) -> S
         mmproj=None,
         dynamic_vit=False,
         input_length_list=False,
+        # Qwen4 conversion-only fields.  They are ignored by the upstream
+        # Qwen2/Qwen3.6 converters, which keep their M1/M2 argument surface.
+        hc_count=int(hc.get("count", 0) or 0),
+        hc_lowrank=int(hc.get("low_rank", 0) or 0),
+        hc_dim=int(hc.get("dim", 0) or 0),
+        ple_layer_ids=list(ple.get("hf_layer_ids") or []),
+        ple_ngram_size=int(ple.get("ngram_size", 0) or 0),
+        ple_heads_per_ngram=int(ple.get("heads_per_ngram", 0) or 0),
+        ple_num_heads=int(ple.get("num_heads", 0) or 0),
+        ple_head_dim=int(ple.get("head_dim", 0) or 0),
+        ple_conv_kernel=int(ple.get("conv_kernel", 0) or 0),
+        indexer_n_heads=int(qsa.get("query_heads", 0) or 0),
+        indexer_kv_heads=int(qsa.get("kv_heads", 0) or 0),
+        indexer_head_dim=int(qsa.get("head_dim", 0) or 0),
+        indexer_budget=int(qsa.get("budget", 0) or 0),
+        indexer_compress_ratio=int(qsa.get("compress_ratio", 0) or 0),
+        qwen4_family=qwen4,
     )
 
 
@@ -149,6 +176,17 @@ class ConverterAdapter:
                 trust_remote_code=False,
             )
         except Exception as exc:
+            if getattr(self.recipe.profile, "is_qwen4", False) or is_qwen4_model_type(
+                self.recipe.profile.model_type
+            ):
+                from .qwen4 import Qwen4Config
+
+                try:
+                    return Qwen4Config.from_directory(self.source_dir)
+                except Exception as qwen4_exc:
+                    raise CompilerAdapterError(
+                        f"cannot build the local Qwen4Config from {self.source_dir}: {qwen4_exc}"
+                    ) from qwen4_exc
             # Upstream's compat loader handles config layouts that the host
             # transformers version does not know about.
             compat = self._import("llm.transformers_compat")
@@ -161,11 +199,18 @@ class ConverterAdapter:
             return loader(str(self.source_dir), trust_remote_code=True)
 
     def _select_converter_class(self) -> tuple[Any, str, bool]:
+        qwen4 = bool(getattr(self.recipe.profile, "is_qwen4", False)) or is_qwen4_model_type(
+            self.recipe.profile.model_type
+        )
         hybrid = is_hybrid_model_type(self.recipe.profile.model_type) or bool(
             self.recipe.profile.layer_types
         )
-        module_name = "llm.Qwen3_5Converter" if hybrid else "llm.LlmConverter"
-        class_name = "Qwen3_5Converter" if hybrid else "LlmConverter"
+        if qwen4:
+            module_name = QWEN4_CONVERTER_MODULE
+            class_name = QWEN4_CONVERTER_CLASS
+        else:
+            module_name = "llm.Qwen3_5Converter" if hybrid else "llm.LlmConverter"
+            class_name = "Qwen3_5Converter" if hybrid else "LlmConverter"
         try:
             module = self._import(module_name)
         except Exception as exc:
@@ -178,6 +223,11 @@ class ConverterAdapter:
                 f"{module_name}.{class_name} is missing from the installed tpu_mlir wheel"
             )
         _probe_converter(converter_class, f"{module_name}.{class_name}", hybrid=hybrid)
+        if qwen4 and not callable(getattr(converter_class, "gen_ple_mlir", None)):
+            raise CompilerAdapterError(
+                f"the local Qwen4 converter {module_name}.{class_name} is missing "
+                "gen_ple_mlir; the 95-net plan cannot include ple_1/ple_cache_1"
+            )
         return converter_class, f"{module_name}.{class_name}", hybrid
 
     def _make_loader(self, handle_module: Any) -> Any:
@@ -191,9 +241,7 @@ class ConverterAdapter:
             return handle_class(str(self.gguf_path))
         handle_class = getattr(handle_module, "SafetensorsModelHandle", None)
         if handle_class is None:
-            raise CompilerAdapterError(
-                "llm.ModelHandle.SafetensorsModelHandle is missing"
-            )
+            raise CompilerAdapterError("llm.ModelHandle.SafetensorsModelHandle is missing")
         return handle_class(str(self.source_dir))
 
     def _load_gguf_config(self, handle_module: Any) -> Any:
@@ -224,6 +272,14 @@ class ConverterAdapter:
                     f"the constructed converter is missing {method}; the adapter "
                     "cannot generate the planned nets"
                 )
+        qwen4 = bool(getattr(self.recipe.profile, "is_qwen4", False)) or is_qwen4_model_type(
+            self.recipe.profile.model_type
+        )
+        if qwen4 and not callable(getattr(converter, "gen_ple_mlir", None)):
+            raise CompilerAdapterError(
+                "the local Qwen4 converter does not expose gen_ple_mlir; "
+                "the PLE nets cannot be generated"
+            )
         if not hybrid:
             return
         llm_config = getattr(converter, "llm_config", None)
@@ -334,7 +390,12 @@ class ConverterAdapter:
 
     def generate_layer(self, layer: int) -> list[str]:
         converter = self._require_converter()
+        qwen4 = bool(getattr(self.recipe.profile, "is_qwen4", False)) or is_qwen4_model_type(
+            self.recipe.profile.model_type
+        )
         with pushd(self.bmodel_dir):  # type: ignore[arg-type]
+            if qwen4 and layer == PLE_LAYER:
+                converter.gen_ple_mlir()
             converter.gen_block_mlir(layer)
         return self.layer_nets(layer)
 
@@ -395,9 +456,10 @@ def smoke_layer_choice(recipe: DeployRecipe) -> tuple[int, int]:
     )
     if not full or not linear:
         raise CompilerAdapterError(
-            "the one-layer smoke needs at least one full-attention and one "
-            "linear-attention layer"
+            "the one-layer smoke needs at least one full-attention and one linear-attention layer"
         )
+    if getattr(recipe.profile, "is_qwen4", False) and PLE_LAYER in linear:
+        return full[0], PLE_LAYER
     return full[0], linear[0]
 
 
@@ -405,8 +467,11 @@ __all__ = [
     "ConverterAdapter",
     "DENSE_MODEL_TYPES",
     "REQUIRED_CONVERTER_METHODS",
+    "QWEN4_CONVERTER_CLASS",
+    "QWEN4_CONVERTER_MODULE",
     "build_args",
     "is_hybrid_model_type",
+    "is_qwen4_model_type",
     "pushd",
     "smoke_layer_choice",
 ]

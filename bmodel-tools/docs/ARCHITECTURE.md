@@ -50,7 +50,8 @@ compiler before creating the output directory or fetching weights.
 | `convert.py` | orchestration: probe, inspect, recipe, tokenizer, per-layer pipeline, combine, manifest, compare |
 | `compare_cli.py` | separate `bmodel-compare` helper entry point |
 | `compiler/runtime.py` | Python/wheel/class/method/binary probe, `CompilerRuntime` |
-| `compiler/adapter.py` | upstream `LlmConverter` lifecycle and per-net generation |
+| `compiler/adapter.py` | converter selection (`LlmConverter`, `Qwen3_5Converter`, local `Qwen4Converter`) and per-net generation |
+| `compiler/qwen4/` | local Qwen4 graph builder: 4-stream HC, PLE, dense-QSA fallback, output mixer |
 | `compiler/recipe.py` | `Qwen2Profile`, reference profile, net set, evidence-based flags |
 | `compiler/deploy.py` | `DeployTask` argv arrays, bounded runner, atomic combine |
 | `compiler/inspect.py` | `model_tool --print` JSON and `--info` parser -> `NetSignature` |
@@ -245,3 +246,36 @@ architecture parity, masks context-dependent dimensions, and records
 `vit`, staged decode `block_cache_{i}_{stage}`, and MTP verification nets are
 recorded and do not fail the LLM-only target.  Token smoke uses an existing
 runner only; a top-k `lm_head` exposes no logits, so KLD is `skipped`.
+
+## Qwen4-35B-A3B route (M3)
+
+For `qwen4_moe`/`qwen4exp`, the adapter selects the **local**
+`bmodel_tools.compiler.qwen4.Qwen4Converter`, never the upstream
+`Qwen3_5Converter`.  It probes `gen_config`, `gen_embedding_lmhead_mlir`,
+`gen_block_mlir`, `gen_ple_mlir`, `use_small_mask`, and the 40-entry
+`llm_config.layer_types`.  The local builder owns the graph contract:
+
+- the residual is four streams of 2048 values (`[1,T,8192]`);
+- each block runs HC attention mix -> attention/linear core -> HC combine ->
+  HC FFN mix -> MoE -> HC combine;
+- `ple_1`/`ple_cache_1` are generated at trunk layer 1 before its block nets;
+- the output HC mixer is folded into `lm_head` (`[1,1,8192]` input);
+- the 10 full-attention layers use dense gated GQA over history as an explicit
+  QSA fallback (`qsa.exact=false`); indexer weights are not emitted;
+- the PLE table is never read, hashed, or emitted.
+
+The 95-net plan is 2 top + 2 PLE + 40 block + 40 block_cache + 10 block_kv +
+1 lm_head.  Blocks take `position_ids [4,T]`; the fourth MRoPE section is zero
+and recorded as `[11,11,10,0]`.  PLE nets take `ple_emb [1,T,2048]` and a 9-row
+`ple_history [1,9,8192]`.  The plan self-check is the hard structural gate when
+no Qwen4 bmodel reference exists; it validates the net inventory, layer-type
+pattern, 8192-wide blocks, PLE placement, table exclusion, and QSA
+approximation.  A Qwen3.6 bmodel is rejected as a Qwen4 reference.
+
+The host-only path is fully exercised with a fake recorder.  The real
+pinned-wheel lowering is `compiler/qwen4/real.py`: it subclasses
+`Qwen3_5Converter`, reuses its weight/linear/norm/MoE/MRoPE/small-mask helpers,
+and adds real top-op HC, PLE, dense-QSA attention, linear-attention, and output
+mixer sequences.  A compiled 4-layer mini bmodel proves the path.  The builder
+still fails typed rather than emitting a fake MLIR or bmodel when the pinned
+surface is absent.

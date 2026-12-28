@@ -458,6 +458,36 @@ def write_compact_gguf(
     return write_gguf(destination, document.kv, tensors=tensors)
 
 
+def copy_qwen4_tokenizer_gguf(
+    source: Path | str, destination: Path | str
+) -> GGUFDocument:
+    """Copy a ``qwen4exp`` GGUF's metadata/tokenizer with ``n_tensors=0``.
+
+    The source is the public metadata/tokenizer/table GGUF; only its header and
+    metadata records are read.  The 41 GB table payload is never copied or
+    hashed.
+    """
+
+    document = read_gguf(source, read_tensors=False)
+    architecture = document.metadata.get("general.architecture")
+    if str(architecture) != "qwen4exp":
+        raise TokenizerSynthesisError(
+            f"tokenizer GGUF {source} has general.architecture={architecture!r}; "
+            "expected 'qwen4exp'"
+        )
+    tokens = document.metadata.get("tokenizer.ggml.tokens")
+    if not isinstance(tokens, (list, tuple)) or not tokens:
+        raise TokenizerSynthesisError(
+            f"tokenizer GGUF {source} has no tokenizer.ggml.tokens array"
+        )
+    if len(tokens) > 248320:
+        raise TokenizerSynthesisError(
+            f"tokenizer GGUF {source} has {len(tokens)} tokens; Qwen4 reserves at "
+            "most 248320 ids"
+        )
+    return write_gguf(destination, document.kv, tensors=())
+
+
 TOKEN_TYPE_NORMAL = 1
 TOKEN_TYPE_UNKNOWN = 2
 TOKEN_TYPE_CONTROL = 3
@@ -494,6 +524,8 @@ class TokenizerSynthesisResult:
     special_ids: dict[str, int | None]
     chat_template_present: bool
     warnings: tuple[str, ...] = ()
+    tokenizer_source: str = "hf_compat"
+    architecture: str = "qwen2"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -504,6 +536,8 @@ class TokenizerSynthesisResult:
             "special_ids": dict(self.special_ids),
             "chat_template_present": self.chat_template_present,
             "warnings": list(self.warnings),
+            "tokenizer_source": self.tokenizer_source,
+            "architecture": self.architecture,
         }
 
 
@@ -621,12 +655,25 @@ def _standalone_chat_template(source_directory: Path) -> str | None:
     return None
 
 
-def _gather_hf_tokenizer(source_directory: Path) -> dict[str, Any]:
-    tokenizer_json = _read_json(source_directory / "tokenizer.json")
+def _gather_hf_tokenizer(
+    source_directory: Path, *, qwen4: bool = False
+) -> dict[str, Any]:
+    tokenizer_json_path = source_directory / "tokenizer.json"
+    compat_path = source_directory / "tokenizer-compat" / "tokenizer.json"
+    if qwen4 and compat_path.is_file():
+        tokenizer_json_path = compat_path
+    tokenizer_json = _read_json(tokenizer_json_path)
     tokenizer_config = _read_json(source_directory / "tokenizer_config.json") or {}
     special_map = _read_json(source_directory / "special_tokens_map.json") or {}
 
     if tokenizer_json is None:
+        if qwen4:
+            raise TokenizerSynthesisError(
+                "the Qwen4 HF source has no tokenizer-compat/tokenizer.json or "
+                "tokenizer.json; pass --tokenizer-gguf PATH (or set "
+                "BMODEL_TOOLS_QWEN4_TOKENIZER_GGUF) with the public qwen4exp GGUF "
+                "instead of inventing token ids"
+            )
         fallback = _fallback_hf_tokenizer(source_directory)
         fallback["chat_template"] = (
             fallback.get("chat_template")
@@ -702,7 +749,16 @@ def synthesize_hf_tokenizer_gguf(
     if vocab_size <= 0:
         raise TokenizerSynthesisError(f"model vocab_size must be positive, got {vocab_size}")
 
-    gathered = _gather_hf_tokenizer(source_directory)
+    qwen4 = str(getattr(model_info, "model_type", "")).lower() in (
+        "qwen4_moe",
+        "qwen4_moe_text",
+        "qwen4exp",
+    ) or bool(getattr(model_info, "is_qwen4", False))
+    if qwen4 and vocab_size > 248320:
+        raise TokenizerSynthesisError(
+            f"Qwen4 vocab_size {vocab_size} exceeds the reserved 248320 ids"
+        )
+    gathered = _gather_hf_tokenizer(source_directory, qwen4=qwen4)
     vocab: dict[str, int] = {str(key): int(value) for key, value in gathered["vocab"].items()}
     merges: list[str] = list(gathered["merges"])
     added: dict[int, Any] = dict(gathered.get("added", {}))
@@ -771,7 +827,11 @@ def synthesize_hf_tokenizer_gguf(
     resolved_context = int(context_length or model_info.max_position_embeddings)
     name = str(getattr(model_info, "name", None) or source_directory.name)
     model_type = str(getattr(model_info, "model_type", "qwen2")).lower()
-    if model_type == "qwen3_5_moe" or model_type == "qwen35moe":
+    if model_type in ("qwen4_moe", "qwen4_moe_text", "qwen4exp") or bool(
+        getattr(model_info, "is_qwen4", False)
+    ):
+        architecture = "qwen4exp"
+    elif model_type == "qwen3_5_moe" or model_type == "qwen35moe":
         architecture = "qwen35moe"
     elif model_type == "qwen3_5" or model_type == "qwen35":
         architecture = "qwen35"
@@ -792,7 +852,7 @@ def synthesize_hf_tokenizer_gguf(
         float32(prefix + "rope.freq_base", float(model_info.rope_theta)),
         float32(prefix + "rms_norm_eps", float(getattr(model_info, "rms_norm_eps", 1e-6))),
         string("tokenizer.ggml.model", "gpt2"),
-        string("tokenizer.ggml.pre", "qwen2"),
+        string("tokenizer.ggml.pre", "qwen4" if architecture == "qwen4exp" else "qwen2"),
         string_array("tokenizer.ggml.tokens", tokens),
         int32_array("tokenizer.ggml.token_type", token_types),
         string_array("tokenizer.ggml.merges", merges),
@@ -803,7 +863,186 @@ def synthesize_hf_tokenizer_gguf(
         bool_value("tokenizer.ggml.add_bos_token", False),
         bool_value("tokenizer.ggml.add_space_prefix", False),
     ]
-    if architecture in ("qwen35moe", "qwen35"):
+    if architecture == "qwen4exp":
+        records.append(uint32(prefix + "attention.value_length", int(model_info.head_dim)))
+        records.append(
+            float32(
+                prefix + "attention.layer_norm_rms_epsilon",
+                float(getattr(model_info, "rms_norm_eps", 1e-6)),
+            )
+        )
+        num_experts = int(getattr(model_info, "num_experts", 1) or 1)
+        if num_experts > 1:
+            records.extend(
+                [
+                    uint32(prefix + "expert_count", num_experts),
+                    uint32(
+                        prefix + "expert_used_count",
+                        int(getattr(model_info, "num_experts_per_tok", 1) or 1),
+                    ),
+                    uint32(
+                        prefix + "expert_feed_forward_length",
+                        int(getattr(model_info, "moe_intermediate_size", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "expert_shared_feed_forward_length",
+                        int(
+                            getattr(model_info, "shared_expert_intermediate_size", 0) or 0
+                        ),
+                    ),
+                ]
+            )
+        layer_types = tuple(getattr(model_info, "layer_types", ()) or ())
+        if layer_types:
+            records.append(
+                int32_array(
+                    prefix + "attention.recurrent_layers",
+                    [1 if value == "linear_attention" else 0 for value in layer_types],
+                )
+            )
+            records.append(
+                int32_array(
+                    prefix + "attention.compress_ratios",
+                    [4 for _ in layer_types],
+                )
+            )
+        hc = getattr(model_info, "hyper_connection", None) or {}
+        records.extend(
+            [
+                uint32(prefix + "hyper_connection.count", int(hc.get("count", 4) or 4)),
+                uint32(
+                    prefix + "hyper_connection.low_rank",
+                    int(hc.get("low_rank", 256) or 256),
+                ),
+                uint32(prefix + "hyper_connection.dim", int(hc.get("dim", 0) or 0)),
+                string(
+                    prefix + "hyper_connection.mixer",
+                    str(hc.get("mixer", "grouped_rms_lowrank_sigmoid")),
+                ),
+            ]
+        )
+        ple = getattr(model_info, "ple", None) or {}
+        table = ple.get("table") or {}
+        ple_heads = int(ple.get("num_heads", 16) or 16)
+        records.extend(
+            [
+                int32_array(
+                    prefix + "ple.layer_ids",
+                    [int(value) for value in (ple.get("hf_layer_ids") or [2])],
+                ),
+                uint32(prefix + "ple.trunk_index", int(ple.get("trunk_index", 1) or 0)),
+                uint32(prefix + "ple.ngram_size", int(ple.get("ngram_size", 3) or 3)),
+                uint32(
+                    prefix + "ple.heads_per_ngram",
+                    int(ple.get("heads_per_ngram", 8) or 8),
+                ),
+                uint32(prefix + "ple.num_heads", ple_heads),
+                uint32(prefix + "ple.head_dim", int(ple.get("head_dim", 128) or 128)),
+                uint32(prefix + "ple.conv_kernel", int(ple.get("conv_kernel", 4) or 4)),
+                int32(
+                    prefix + "ple.eos_token_id",
+                    int(ple.get("eos_token_id", 248044) or 248044),
+                ),
+                int32_array(
+                    prefix + "ple.head_offsets",
+                    [int(value) for value in (ple.get("head_offsets") or [])],
+                ),
+                int32_array(
+                    prefix + "ple.head_vocab_sizes",
+                    [int(value) for value in (ple.get("head_vocab_sizes") or [])],
+                ),
+                int32_array(
+                    prefix + "ple.layer_multipliers",
+                    [int(value) for value in (ple.get("layer_multipliers") or [])],
+                ),
+                uint64(prefix + "ple.table_rows", int(table.get("rows", 0) or 0)),
+                uint32(
+                    prefix + "ple.table_head_dim",
+                    int(table.get("head_dim", 128) or 128),
+                ),
+                uint64(prefix + "ple.table_bytes", int(table.get("bytes", 0) or 0)),
+                uint32(
+                    prefix + "ple.shard_count", int(table.get("shard_count", 0) or 0)
+                ),
+                string(
+                    prefix + "ple.tensor_pattern",
+                    str(table.get("tensor_pattern", "")),
+                ),
+                bool_value(
+                    prefix + "ple.table_present",
+                    bool(table.get("present", False)),
+                ),
+            ]
+        )
+        qsa = getattr(model_info, "qsa", None) or {}
+        records.extend(
+            [
+                uint32(
+                    prefix + "attention.indexer.head_count",
+                    int(qsa.get("query_heads", 4) or 4),
+                ),
+                uint32(
+                    prefix + "attention.indexer.head_count_kv",
+                    int(qsa.get("kv_heads", 1) or 1),
+                ),
+                uint32(
+                    prefix + "attention.indexer.key_length",
+                    int(qsa.get("head_dim", 128) or 128),
+                ),
+                uint32(
+                    prefix + "attention.indexer.budget",
+                    int(qsa.get("budget", 2048) or 2048),
+                ),
+                uint32(
+                    prefix + "attention.indexer.compress_ratio",
+                    int(qsa.get("compress_ratio", 4) or 4),
+                ),
+                string(prefix + "attention.indexer.mode", str(qsa.get("mode", "dense_fallback"))),
+                bool_value(prefix + "attention.indexer.exact", bool(qsa.get("exact", False))),
+            ]
+        )
+        linear = getattr(model_info, "linear_attention", None) or {}
+        if linear:
+            records.extend(
+                [
+                    uint32(
+                        prefix + "ssm.group_count",
+                        int(linear.get("num_key_heads", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "ssm.time_step_rank",
+                        int(linear.get("num_value_heads", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "ssm.state_size",
+                        int(linear.get("key_head_dim", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "ssm.conv_kernel",
+                        int(linear.get("conv_kernel_dim", 0) or 0),
+                    ),
+                ]
+            )
+        mtp_layers = int(getattr(model_info, "mtp_num_hidden_layers", 0) or 0)
+        if mtp_layers > 0:
+            records.append(uint32(prefix + "nextn_predict_layers", mtp_layers))
+        mrope = tuple(getattr(model_info, "mrope_section", ()) or ())
+        rope_dimension = int(
+            round(
+                int(model_info.head_dim)
+                * float(getattr(model_info, "partial_rotary_factor", 1.0))
+            )
+        )
+        records.append(uint32(prefix + "rope.dimension_count", rope_dimension))
+        if mrope:
+            records.append(int32_array(prefix + "rope.dimension_sections", list(mrope) + [0]))
+        records.append(
+            float32(
+                prefix + "partial_rotary_factor",
+                float(getattr(model_info, "partial_rotary_factor", 1.0)),
+            )
+        )
+    elif architecture in ("qwen35moe", "qwen35"):
         num_experts = int(getattr(model_info, "num_experts", 1) or 1)
         if num_experts > 1:
             records.extend(
@@ -884,6 +1123,8 @@ def synthesize_hf_tokenizer_gguf(
         special_ids=special_ids,
         chat_template_present=chat_template is not None,
         warnings=tuple(warning_messages),
+        tokenizer_source="hf_compat",
+        architecture=architecture,
     )
 
 
@@ -919,6 +1160,10 @@ def uint32(key: str, value: int) -> GGUFKeyValue:
 
 def int32(key: str, value: int) -> GGUFKeyValue:
     return GGUFKeyValue(key, INT32, value)
+
+
+def uint64(key: str, value: int) -> GGUFKeyValue:
+    return GGUFKeyValue(key, UINT64, value)
 
 
 def float32(key: str, value: float) -> GGUFKeyValue:

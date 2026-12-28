@@ -22,6 +22,8 @@ from ..errors import ComparisonError
 _ROLE_STAGE = {
     "prefill_embedding": "prefill",
     "decode_embedding": "decode",
+    "prefill_ple": "prefill",
+    "decode_ple": "decode",
     "prefill_block": "prefill",
     "prefill_history_block": "prefill",
     "decode_block": "decode",
@@ -387,6 +389,26 @@ def compare_structural(
         issues.append(
             "target has history KV off but the reference contains prefill_history_block nets"
         )
+    if profile.is_qwen4:
+        reference_ple = reference_roles.get("prefill_ple", 0) + reference_roles.get(
+            "decode_ple", 0
+        )
+        reference_wide = any(
+            any(
+                tensor.name == "input_states"
+                and len(tensor.shape) == 3
+                and tensor.shape[-1] >= 8192
+                for tensor in net.inputs
+            )
+            for net in reference
+            if net.name.startswith("block_")
+        )
+        if reference_ple == 0 and not reference_wide:
+            issues.append(
+                "the supplied reference is not a Qwen4 bmodel (no PLE nets and no "
+                "8192-wide block contract); a Qwen3.6 or other architecture cannot "
+                "be used as a Qwen4 reference"
+            )
 
     # Cross-context references are architecture-scoped: capacity dimensions are
     # masked and the difference is recorded rather than failed.
@@ -466,6 +488,25 @@ def compare_structural(
         warnings,
         normalize_capacity=not capacity_checked,
     )
+    if profile.is_qwen4:
+        _compare_role(
+            "prefill_ple",
+            "ple_1",
+            target_by_name,
+            reference_by_name,
+            issues,
+            warnings,
+            normalize_capacity=not capacity_checked,
+        )
+        _compare_role(
+            "decode_ple",
+            "ple_cache_1",
+            target_by_name,
+            reference_by_name,
+            issues,
+            warnings,
+            normalize_capacity=not capacity_checked,
+        )
     for layer in range(profile.n_layers):
         _compare_role(
             "prefill_block",
@@ -531,6 +572,12 @@ def compare_structural(
         warnings.append(
             "the public reference is a base-model build; comparison is architecture "
             "parity, not weight identity, and no numeric claim is made"
+        )
+    if profile.is_qwen4:
+        warnings.append(
+            "Qwen4 QSA is a dense-prefix approximation (qsa.exact=false); dense "
+            "attention is exact only up to the 2048-token budget. Indexer weights "
+            "are not included and no Qwen4 parity/KLD claim is made."
         )
 
     return StructuralResult(

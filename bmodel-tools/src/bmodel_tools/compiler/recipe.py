@@ -36,6 +36,9 @@ LM_HEAD_UNKNOWN = "unknown"
 
 EMBEDDING = "embedding"
 EMBEDDING_CACHE = "embedding_cache"
+PLE = "ple_{i}"
+PLE_CACHE = "ple_cache_{i}"
+PLE_LAYER = 1
 LM_HEAD = "lm_head"
 GREEDY_HEAD = "greedy_head"
 SAMPLE_HEAD = "sample_head"
@@ -45,6 +48,8 @@ BLOCK_KV = "block_kv_{i}"
 
 ROLE_PREFILL_EMBEDDING = "prefill_embedding"
 ROLE_DECODE_EMBEDDING = "decode_embedding"
+ROLE_PREFILL_PLE = "prefill_ple"
+ROLE_DECODE_PLE = "decode_ple"
 ROLE_PREFILL_BLOCK = "prefill_block"
 ROLE_PREFILL_HISTORY_BLOCK = "prefill_history_block"
 ROLE_DECODE_BLOCK = "decode_block"
@@ -86,6 +91,18 @@ class Qwen2Profile:
     partial_rotary_factor: float = 1.0
     mrope_section: tuple[int, ...] = ()
     mask_size: int | None = None
+    hyper_connection: dict[str, Any] | None = None
+    ple: dict[str, Any] | None = None
+    qsa: dict[str, Any] | None = None
+    family: str = "qwen2"
+
+    @property
+    def is_qwen4(self) -> bool:
+        return self.family == "qwen4" or self.model_type in (
+            "qwen4_moe",
+            "qwen4_moe_text",
+            "qwen4exp",
+        )
 
     @classmethod
     def from_model_info(
@@ -110,6 +127,7 @@ class Qwen2Profile:
         from ..info import mask_size_for_chip
 
         hybrid = bool(getattr(model, "layer_types", ()))
+        qwen4 = bool(getattr(model, "is_qwen4", False))
         group_size = (
             int(quant_group_size)
             if quant_group_size is not None
@@ -133,11 +151,18 @@ class Qwen2Profile:
                 "weights_present": mtp_weights_present,
                 "deferred": bool(history_kv),
                 "reason": (
-                    "upstream tpu_mlir==1.31 rejects --mtp together with --use_history_kv"
+                    (
+                        "M3 Qwen4 graph does not implement MTP; upstream v1 also "
+                        "rejects MTP with history KV"
+                    )
+                    if qwen4
+                    else "upstream tpu_mlir==1.31 rejects --mtp together with --use_history_kv"
                     if history_kv
                     else None
                 ),
             }
+            if qwen4:
+                mtp["deferred"] = True
         return cls(
             architecture=model.architecture,
             model_type=model.model_type,
@@ -175,6 +200,14 @@ class Qwen2Profile:
             partial_rotary_factor=float(getattr(model, "partial_rotary_factor", 1.0)),
             mrope_section=tuple(getattr(model, "mrope_section", ()) or ()),
             mask_size=mask_size_for_chip(chip) if hybrid else None,
+            hyper_connection=(
+                dict(model.hyper_connection)
+                if getattr(model, "hyper_connection", None)
+                else None
+            ),
+            ple=dict(model.ple) if getattr(model, "ple", None) else None,
+            qsa=dict(model.qsa) if getattr(model, "qsa", None) else None,
+            family="qwen4" if qwen4 else "qwen2",
         )
 
     @property
@@ -235,6 +268,14 @@ class Qwen2Profile:
             payload["moe"] = dict(self.moe)
         if self.linear_attention is not None:
             payload["linear_attention"] = dict(self.linear_attention)
+        if self.hyper_connection is not None:
+            payload["hyper_connection"] = dict(self.hyper_connection)
+        if self.ple is not None:
+            payload["ple"] = dict(self.ple)
+        if self.qsa is not None:
+            payload["qsa"] = dict(self.qsa)
+        if self.family != "qwen2":
+            payload["family"] = self.family
         if self.mtp is not None:
             payload["mtp"] = dict(self.mtp)
         if self.mask_size is not None:
@@ -253,6 +294,10 @@ def classify_net(name: str) -> str | None:
         return ROLE_DECODE_EMBEDDING
     if name == LM_HEAD:
         return ROLE_LM_HEAD
+    if re.fullmatch(r"ple_\d+", name):
+        return ROLE_PREFILL_PLE
+    if re.fullmatch(r"ple_cache_\d+", name):
+        return ROLE_DECODE_PLE
     if name in (GREEDY_HEAD, SAMPLE_HEAD, "penalty_sample_head"):
         return ROLE_SAMPLE_HEAD
     if re.fullmatch(r"block_kv_\d+", name):
@@ -538,9 +583,16 @@ class DeployRecipe:
         return self.profile.layer_types[layer]
 
     def layer_nets(self, layer: int) -> list[str]:
-        """Nets for one layer; ``block_kv`` is full-attention only."""
+        """Nets for one layer; ``block_kv`` is full-attention only.
 
-        names = [f"block_{layer}"]
+        Qwen4 generates and compiles ``ple_1``/``ple_cache_1`` before its block
+        nets at trunk layer 1.
+        """
+
+        names: list[str] = []
+        if self.profile.is_qwen4 and layer == PLE_LAYER:
+            names.extend([f"ple_{layer}", f"ple_cache_{layer}"])
+        names.append(f"block_{layer}")
         if self.layer_type(layer) == "full_attention":
             if self.profile.history_kv:
                 names.append(f"block_kv_{layer}")
@@ -559,6 +611,11 @@ class DeployRecipe:
 
     def net_names(self) -> list[str]:
         names = [EMBEDDING, EMBEDDING_CACHE]
+        if self.profile.is_qwen4:
+            for layer in range(self.profile.n_layers):
+                names.extend(self.layer_nets(layer))
+            names.append(LM_HEAD)
+            return names
         if self.uses_topk_head:
             names.append(LM_HEAD)
         else:
@@ -699,13 +756,18 @@ __all__ = [
     "LM_HEAD_UNKNOWN",
     "PINNED_DIMENSIONS",
     "PINNED_MODEL",
+    "PLE",
+    "PLE_CACHE",
+    "PLE_LAYER",
     "Qwen2Profile",
     "ROLE_DECODE_BLOCK",
     "ROLE_DECODE_EMBEDDING",
+    "ROLE_DECODE_PLE",
     "ROLE_LM_HEAD",
     "ROLE_PREFILL_BLOCK",
     "ROLE_PREFILL_EMBEDDING",
     "ROLE_PREFILL_HISTORY_BLOCK",
+    "ROLE_PREFILL_PLE",
     "ROLE_SAMPLE_HEAD",
     "ReferenceProfile",
     "SAMPLE_HEAD",

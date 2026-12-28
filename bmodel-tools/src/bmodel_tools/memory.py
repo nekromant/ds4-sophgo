@@ -18,9 +18,16 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from .info import FULL_ATTENTION, LINEAR_ATTENTION
+from .info import (
+    FULL_ATTENTION,
+    LINEAR_ATTENTION,
+    QWEN4_HYPER_CONNECTION_DEFAULTS,
+    QWEN4_MODEL_TYPES,
+    QWEN4_PLE_TABLE_BYTES,
+)
 
 DEFAULT_GROUP_SIZE = 64
+QWEN4_PLE_HISTORY_ROWS = 9
 SOURCE_GROUP_SIZE = 128
 BYTES_PER_BF16 = 2
 F32_BYTES = 4
@@ -53,8 +60,11 @@ class MemoryEstimate:
     full_attention_layers: int = 0
     linear_attention_layers: int = 0
     per_worker_peak_bytes: int = 0
+    ple_state_bytes: int = 0
+    external_ple_table_bytes: int = 0
+    ple_history_shape: tuple[int, int, int] | None = None
 
-    def as_dict(self) -> dict[str, int]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "weights_bytes": self.weights_bytes,
             "kv_cache_bytes": self.kv_cache_bytes,
@@ -70,6 +80,11 @@ class MemoryEstimate:
             "full_attention_layers": self.full_attention_layers,
             "linear_attention_layers": self.linear_attention_layers,
             "per_worker_peak_bytes": self.per_worker_peak_bytes,
+            "ple_state_bytes": self.ple_state_bytes,
+            "external_ple_table_bytes": self.external_ple_table_bytes,
+            "ple_history_shape": (
+                list(self.ple_history_shape) if self.ple_history_shape else None
+            ),
         }
 
 
@@ -87,7 +102,44 @@ def format_bytes(value: int) -> str:
 def _is_hybrid(model_info: Any) -> bool:
     return bool(getattr(model_info, "layer_types", ())) or str(
         getattr(model_info, "model_type", "")
-    ).lower() in ("qwen3_5", "qwen3_5_moe", "qwen35", "qwen35moe")
+    ).lower() in ("qwen3_5", "qwen3_5_moe", "qwen35", "qwen35moe") or _is_qwen4(model_info)
+
+
+def _is_qwen4(model_info: Any) -> bool:
+    return bool(getattr(model_info, "is_qwen4", False)) or str(
+        getattr(model_info, "model_type", "")
+    ).lower() in QWEN4_MODEL_TYPES
+
+
+def _qwen4_hc_dim(model_info: Any) -> int:
+    hc = getattr(model_info, "hyper_connection", None) or QWEN4_HYPER_CONNECTION_DEFAULTS
+    dim = int(hc.get("dim") or 0)
+    if dim > 0:
+        return dim
+    return int(model_info.hidden_size) * int(hc.get("count") or 4)
+
+
+def _qwen4_hc_parameters(model_info: Any) -> int:
+    hc = getattr(model_info, "hyper_connection", None) or QWEN4_HYPER_CONNECTION_DEFAULTS
+    hc_dim = _qwen4_hc_dim(model_info)
+    rank = int(hc.get("low_rank") or 256)
+    streams = int(hc.get("count") or 4)
+    per_mixer = hc_dim * rank + rank * hc_dim + hc_dim * streams
+    return 2 * int(model_info.n_layers) * per_mixer
+
+
+def _qwen4_ple_parameters(model_info: Any) -> int:
+    ple = getattr(model_info, "ple", None) or {}
+    hidden = int(model_info.hidden_size)
+    hc_dim = _qwen4_hc_dim(model_info)
+    conv_kernel = int(ple.get("conv_kernel") or 4)
+    return hidden * hc_dim + hidden * hidden + hc_dim * conv_kernel + 3 * hc_dim
+
+
+def ple_state_bytes(model_info: Any) -> int:
+    if not _is_qwen4(model_info):
+        return 0
+    return QWEN4_PLE_HISTORY_ROWS * _qwen4_hc_dim(model_info) * F32_BYTES
 
 
 def _hybrid_layer_indexes(model_info: Any) -> tuple[tuple[int, ...], tuple[int, ...]]:
@@ -175,6 +227,11 @@ def _matrix_parameters(model_info: Any) -> tuple[int, int, int]:
         bf16 += vocab * hidden  # lm_head
     bf16 += hidden  # final norm
     bf16 += 2 * layers * hidden  # two norms per layer
+    if _is_qwen4(model_info):
+        # HC mixers and the PLE branch stay BF16.  The 40.96 GB table is an
+        # external host/SSD artifact and is never part of weights_bytes.
+        bf16 += _qwen4_hc_parameters(model_info)
+        bf16 += _qwen4_ple_parameters(model_info)
     return quantized, bf16, routed_expert
 
 
@@ -240,7 +297,23 @@ def prefill_activation_bytes(model_info: Any, *, chunk: int) -> int:
     intermediate = int(model_info.intermediate_size)
     q_dim = heads * head_dim
     kv_dim = kv_heads * head_dim
-    if _is_hybrid(model_info):
+    if _is_qwen4(model_info):
+        top_k = max(1, int(getattr(model_info, "num_experts_per_tok", 1) or 1))
+        moe_intermediate = int(getattr(model_info, "moe_intermediate_size", 0) or 0)
+        shared = int(getattr(model_info, "shared_expert_intermediate_size", 0) or 0)
+        hc_dim = _qwen4_hc_dim(model_info)
+        # 4-stream residual + mixed stream + attention/MoE workspace + the PLE
+        # key/value/gated branch.  Guidance only: the compiler tiles the score
+        # matrix and may reuse buffers.
+        elements_per_token = (
+            2 * hc_dim
+            + 2 * hidden
+            + 2 * q_dim
+            + 2 * kv_dim
+            + 3 * top_k * moe_intermediate
+            + 3 * shared
+        )
+    elif _is_hybrid(model_info):
         top_k = max(1, int(getattr(model_info, "num_experts_per_tok", 1) or 1))
         moe_intermediate = int(getattr(model_info, "moe_intermediate_size", 0) or 0)
         shared = int(getattr(model_info, "shared_expert_intermediate_size", 0) or 0)
@@ -274,12 +347,19 @@ def estimate_memory(
     weights = weights_bytes(model_info, quant=quant, group_size=group_size)
     kv = kv_cache_bytes(model_info, ctx=ctx)
     linear_state = linear_state_bytes(model_info)
+    ple_state = ple_state_bytes(model_info)
     prefill = prefill_activation_bytes(model_info, chunk=chunk)
     decode = decode_workspace_bytes(model_info)
-    total = weights + kv + linear_state + prefill + decode
+    total = weights + kv + linear_state + ple_state + prefill + decode
     _, _, routed = _matrix_parameters(model_info)
     per_layer_weights = weights // max(1, int(model_info.n_layers))
     per_worker = max(prefill, decode) + per_layer_weights
+    external_table = QWEN4_PLE_TABLE_BYTES if _is_qwen4(model_info) else 0
+    history_shape = (
+        (1, QWEN4_PLE_HISTORY_ROWS, _qwen4_hc_dim(model_info))
+        if _is_qwen4(model_info)
+        else None
+    )
     return MemoryEstimate(
         weights_bytes=weights,
         kv_cache_bytes=kv,
@@ -295,6 +375,9 @@ def estimate_memory(
         full_attention_layers=full_attention_layer_count(model_info),
         linear_attention_layers=linear_attention_layer_count(model_info),
         per_worker_peak_bytes=per_worker,
+        ple_state_bytes=ple_state,
+        external_ple_table_bytes=external_table,
+        ple_history_shape=history_shape,
     )
 
 
@@ -322,12 +405,19 @@ def preflight_device_budget(
     """Check weights + state against the board budget; actionable when rejected."""
 
     budget = device_memory_budget(chip)
-    required = estimate.weights_bytes + estimate.kv_cache_bytes + estimate.linear_state_bytes
+    required = (
+        estimate.weights_bytes
+        + estimate.kv_cache_bytes
+        + estimate.linear_state_bytes
+        + estimate.ple_state_bytes
+    )
     result: dict[str, Any] = {
         "chip": chip,
         "ctx": ctx,
         "device_budget_bytes": budget,
         "required_bytes": required,
+        "external_ple_table_bytes": estimate.external_ple_table_bytes,
+        "table_included_in_required": False,
         "ok": True,
         "reason": None,
     }
@@ -358,6 +448,7 @@ __all__ = [
     "linear_attention_layer_count",
     "linear_state_bytes",
     "per_worker_peak_bytes",
+    "ple_state_bytes",
     "prefill_activation_bytes",
     "preflight_device_budget",
     "weights_bytes",

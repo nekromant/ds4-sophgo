@@ -10,6 +10,10 @@ fork LLM-TPU.
 `ctx = chunk = 2048`, history KV off, batch 1, one device.  The primary
 reference is `qwen2.5-1.5b_int4_seq2048_1dev.bmodel` (see `make reference`).
 
+**M3 target:** `ukisai/Swift-Qwen4-35B-A3B` (`model_type=qwen4_moe`, GGUF
+`qwen4exp`) on `cv84x6`, 4 hyper-connection streams, host-gathered PLE, and a
+dense-QSA approximation.  See [Qwen4-35B-A3B route](#qwen4-35b-a3b-route).
+
 **M2 second target:** `hesamation/Qwen3.6-35B-A3B-Claude-4.6-Opus-Reasoning-Distilled`
 (`model_type=qwen3_5_moe`) on `cv84x6` with 4 cores, `w4bf16`, source-driven int4
 group/symmetry, history KV on, `chunk=2048`, and a staged 8K → 32K → 256K matrix.
@@ -217,6 +221,87 @@ The current ds4 inspect path is expected to reject `qwen35moe`; the exact result
 is recorded, `ds4_metadata_mode_required=true` is set, and `config/` remains the
 fallback.
 
+## Qwen4-35B-A3B route
+
+The M3 target is `ukisai/Swift-Qwen4-35B-A3B` (`qwen4_moe`, GGUF `qwen4exp`):
+40 trunk layers + 1 deferred MTP layer, hidden 2048, 16 heads, 2 KV heads,
+head dim 256, 256 routed experts top-8, MoE/shared intermediate 512, vocab
+248320, max positions 1048576, 30 linear + 10 full-attention layers (full at
+3, 7, ..., 39), HC 4 streams / low-rank 256 / `hc_dim=8192`, PLE 16 heads x 128
+at HF layer 2 / trunk index 1, and QSA 4 query heads / 1 KV head / 128 dim /
+budget 2048 / compress ratio 4.
+
+Defaults: `--chip cv84x6`, `w4bf16`, `--ctx 8192`, `--chunk 2048`, history KV
+on, `workers=1`, group 128 for BF16 sources.  A bm1684x Qwen4 request is rejected
+before compile.  The 256K/1M stages are not part of the M3 default matrix and
+are not claimed.
+
+The local `bmodel_tools.compiler.qwen4.Qwen4Converter` owns the graph:
+4-stream `[1,T,8192]` blocks, HC attention/FFN mixers, the PLE branch, the
+output HC mixer folded into `lm_head`, and the dense gated-GQA fallback for the
+10 full layers.  It never calls `gen_all_mlir`, `compile_all`, `execute_tasks`,
+or `run`.  The host-only unit suite exercises the HC/PLE/QSA op sequence with a
+fake recorder.  The real pinned-wheel path lives in `compiler/qwen4/real.py`,
+subclasses the pinned `Qwen3_5Converter`, and has been proven by a compiled
+4-layer mini bmodel (`ctx=128`, `chunk=64`, 14 nets, 8,290,304 bytes, plan
+self-check pass).  See `openspec/changes/add-bmodel-qwen4/integration-report.md`.
+
+The Qwen4 net set is **95 nets**: `embedding`, `embedding_cache`, `ple_1`,
+`ple_cache_1`, 40 `block_{i}`, 40 `block_cache_{i}`, exactly 10 `block_kv_{i}`
+(full layers only), and `lm_head`.  Blocks take `input_states [1,T,8192]` and
+`position_ids [4,T]`; decode uses `attention_mask [1,1,1,ctx+1]`; linear layers
+keep `recurrent_states [1,32,128,128]` and `conv_states [1,8192,4]`.  The PLE
+nets take `ple_emb [1,T,2048]` and a 9-row `ple_history [1,9,8192]`.
+
+The 40,960,917,504-byte (38.15 GiB) PLE table is **external**: HF
+`ple_embedding.ngram_embedding.shard_{0..127}.weight` or GGUF
+`per_layer_token_embd.weight`.  It is never copied, hashed by default, or
+included in the bmodel/manifest weights.  The host computes 16 row ids with
+the n-gram hash and supplies `ple_emb`; the manifest records the table
+identity, offsets/vocab sizes/multipliers, EOS 248044, and
+`included=false`.  A metadata-only source still produces a structurally
+complete PLE branch.
+
+QSA is a **dense-prefix approximation** in M3: `qsa.mode="dense_fallback"`,
+`qsa.exact=false`, indexer weights omitted, and exact only up to the 2048-token
+budget.  No exact-QSA, 8K parity, or KLD claim is made.  MTP is recorded
+`declared/weights_present/deferred`; no MTP/verify nets are planned.
+
+Source policy:
+
+1. `ukisai/Swift-Qwen4-35B-A3B` BF16 (33 shards, ~113.6 GB), exact finetune;
+2. `Qwen/Qwen4-35B-A3B` BF16, explicit only, recorded as `base_or_other`;
+3. `antirez/qwen4-35b-a3b-gguf` `Q4_K-Routed-BF16.gguf` (61.7 GiB including the
+   BF16 table; ~23.56 GiB excluding), metadata/tokenizer/table source only;
+4. an explicit pre-quantized Qwen4 HF repo, recorded as a weight-identity
+   mismatch.
+
+A direct `qwen4exp` GGUF **weight** conversion fails with a typed error; the
+GGUF is metadata/tokenizer/table only in M3.  Swift `auto` selects BF16 and does
+not silently substitute the base.
+
+Tokenization is compact and metadata-only (`n_tensors=0`,
+`general.architecture=qwen4exp`, `tokenizer.ggml.pre=qwen4`).  Use the
+authoritative GGUF path:
+
+```bash
+python -m bmodel_tools /models/Swift-Qwen4-35B-A3B \
+  --out ./out/qwen4-8k --ctx 8192 --chunk 2048 \
+  --tokenizer-gguf /models/Qwen4-35B-A3B-Q4_K-Routed-BF16.gguf
+```
+
+The HF fallback requires `tokenizer-compat/tokenizer.json` (or a compatible
+`tokenizer.json`) and records `tokenizer_source="hf_compat"`; a missing
+tokenizer fails with a typed error instead of inventing ids.  `--info` and
+`--download` on the public GGUF read only metadata/tokenizer and never hash the
+table payload.
+
+The full 8K HF path needs the ~113.6 GB source plus per-layer artifacts and the
+tree combine (~128 GiB measured requirement, >=160 GiB recommended) and >=32 GiB
+RAM.  The apply host (61.67 GiB free, ~12.5 GiB available RAM) records the 8K
+stage `not_attempted` with the measured reason.  The 8K bmodel estimate is
+~20.7 GB device total (table excluded), below the 32 GiB `cv84x6` budget.
+
 ## Integration status
 
 M1 integration needs Python 3.10, `tpu_mlir==1.31`, the ~3 GB HF source, and the
@@ -251,6 +336,13 @@ M2 adds (all optional; each skip names the missing prerequisite):
 | `BMODEL_TOOLS_TOKENIZER_GGUF` | compact GGUF for the ds4 metadata inspect test |
 | `BMODEL_TOOLS_OUT_DIR` | integration output base directory |
 | `BMODEL_TOOLS_RESUME_TEST=1` | opt in to the expensive full-stage resume test |
+
+M3 adds:
+
+| Variable | Purpose |
+|---|---|
+| `BMODEL_TOOLS_QWEN4_MINI_DIR` | optional mini Qwen4 HF directory for the gated conversion |
+| `BMODEL_TOOLS_QWEN4_TOKENIZER_GGUF` | default `--tokenizer-gguf` source (same as the option) |
 
 The numeric smoke path intentionally uses an existing runner (through
 `BMODEL_TOOLS_NUMERIC_COMMAND`) and never implements a home-grown bmodel
@@ -299,6 +391,17 @@ Make targets: `install`, `install-dev`, `install-tpu`, `test`, `lint`, `info`,
 - No bm1684x 35B build; the request is budget-checked and rejected before compile.
 - No exact structural parity against a different-context or base-model reference.
 - No silent substitution of the base model, a different quantization, or BF16.
+
+## M3 non-goals
+
+- No exact QSA, per-query block-sparse gather, or Qwen4 parity/KLD beyond the
+  2048-token dense prefix.
+- No MTP compilation/execution or `block_verify_*` nets.
+- No direct `qwen4exp` GGUF weight reader; the GGUF is metadata/tokenizer/table
+  only.
+- No ds4 host gather/runtime execution or PLE table payload in the bmodel.
+- No 256K/1M Qwen4 artifact claim, HF publication, vision, TP/PP, or SSD
+  streaming.
 
 A Qwen2 compact GGUF is expected to be rejected by the current ds4 inspect path;
 M1 records the exact rejection, emits the `config/` fallback, and proposes a

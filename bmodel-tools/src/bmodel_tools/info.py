@@ -18,8 +18,26 @@ BF16 = "bf16"
 INT32 = "int32"
 
 HYBRID_MODEL_TYPES = ("qwen3_5", "qwen3_5_moe", "qwen35", "qwen35moe")
+QWEN4_MODEL_TYPES = ("qwen4_moe", "qwen4_moe_text", "qwen4exp")
+QWEN4_GGUF_ARCHITECTURE = "qwen4exp"
 LINEAR_ATTENTION = "linear_attention"
 FULL_ATTENTION = "full_attention"
+
+QWEN4_HYPER_CONNECTION_DEFAULTS: dict[str, Any] = {
+    "count": 4,
+    "low_rank": 256,
+    "dim": 8192,
+    "mixer": "grouped_rms_lowrank_sigmoid",
+}
+QWEN4_PLE_TABLE_BYTES = 40_960_917_504
+QWEN4_PLE_TABLE_ROWS = 160_003_584
+QWEN4_PLE_TABLE_HEAD_DIM = 128
+QWEN4_PLE_TABLE_SHARDS = 128
+QWEN4_PLE_TABLE_DTYPE = "bf16"
+QWEN4_PLE_TENSOR_PATTERN = (
+    "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_{index}.weight"
+)
+QWEN4_PLE_GGUF_TENSOR = "per_layer_token_embd.weight"
 
 # ``MASK_SIZE = npu_num * 8`` for the upstream small static causal mask.
 CHIP_NPU_NUM: dict[str, int] = {"cv84x6": 16, "bm1684x": 64}
@@ -66,6 +84,23 @@ class ModelInfo:
     mrope_section: tuple[int, ...] = ()
     attention_bias: bool = False
     attn_output_gate: bool = False
+    # Qwen4 hyper-connections / PLE / QSA.  Dense and Qwen3.6 configs leave
+    # these at ``None`` so their manifest output is unchanged.
+    hyper_connection: dict[str, Any] | None = None
+    ple: dict[str, Any] | None = None
+    qsa: dict[str, Any] | None = None
+    mtp_weights_present: bool | None = None
+    mtp_deferred: bool = False
+    mtp_reason: str | None = None
+
+    @property
+    def is_qwen4(self) -> bool:
+        return (
+            str(self.model_type).lower() in QWEN4_MODEL_TYPES
+            or str(self.architecture).lower().startswith("qwen4")
+            or self.hyper_connection is not None
+            or self.ple is not None
+        )
 
     @property
     def is_hybrid(self) -> bool:
@@ -126,6 +161,20 @@ class ModelInfo:
             section["mtp"] = {
                 "declared": True,
                 "num_hidden_layers": int(self.mtp_num_hidden_layers),
+            }
+        if self.is_qwen4:
+            if self.hyper_connection is not None:
+                section["hyper_connection"] = dict(self.hyper_connection)
+            if self.ple is not None:
+                section["ple"] = dict(self.ple)
+            if self.qsa is not None:
+                section["qsa"] = dict(self.qsa)
+            section["mtp"] = {
+                "declared": int(self.mtp_num_hidden_layers) >= 1,
+                "num_hidden_layers": int(self.mtp_num_hidden_layers),
+                "weights_present": self.mtp_weights_present,
+                "deferred": bool(self.mtp_deferred),
+                "reason": self.mtp_reason,
             }
         return section
 
@@ -267,7 +316,10 @@ def _derived_layer_types(
         return types
     interval = data.get("full_attention_interval")
     if interval is None:
-        return ()
+        if str(data.get("model_type") or "").lower() in QWEN4_MODEL_TYPES:
+            interval = 4
+        else:
+            return ()
     interval = _positive_int(interval, "full_attention_interval")
     return tuple(
         FULL_ATTENTION if index % interval == interval - 1 else LINEAR_ATTENTION
@@ -297,6 +349,253 @@ def _mrope_section(data: dict[str, Any], rope_parameters: dict[str, Any]) -> tup
     if not isinstance(raw, (list, tuple)) or not raw:
         return ()
     return tuple(_positive_int(item, "mrope_section") for item in raw)
+
+
+def _optional_sequence(value: Any, name: str) -> list[int]:
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise InfoError(f"{name} must be an array, got {value!r}")
+    result: list[int] = []
+    for item in value:
+        result.append(_optional_nonnegative_int(item, name))
+    return result
+
+
+def _ple_table_section(
+    *,
+    rows: int = QWEN4_PLE_TABLE_ROWS,
+    head_dim: int = QWEN4_PLE_TABLE_HEAD_DIM,
+    tensor_pattern: str = QWEN4_PLE_TENSOR_PATTERN,
+    shard_count: int = QWEN4_PLE_TABLE_SHARDS,
+    present: bool | None = None,
+    included: bool = False,
+) -> dict[str, Any]:
+    row_bytes = int(head_dim) * 2
+    return {
+        "tensor_pattern": str(tensor_pattern),
+        "gguf_tensor": QWEN4_PLE_GGUF_TENSOR,
+        "shard_count": int(shard_count),
+        "rows": int(rows),
+        "head_dim": int(head_dim),
+        "row_bytes": row_bytes,
+        "dtype": QWEN4_PLE_TABLE_DTYPE,
+        "bytes": int(rows) * row_bytes,
+        "present": present,
+        "included": bool(included),
+    }
+
+
+def _qwen4_sections_from_hf(
+    data: dict[str, Any],
+    *,
+    hidden: int,
+    mtp_layers: int,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    hc_count = _optional_nonnegative_int(data.get("hc_count"), "hc_count") or 4
+    hc_lowrank = _optional_nonnegative_int(data.get("hc_lowrank"), "hc_lowrank") or 256
+    hyper_connection = {
+        "count": hc_count,
+        "low_rank": hc_lowrank,
+        "dim": int(hidden) * hc_count,
+        "mixer": "grouped_rms_lowrank_sigmoid",
+    }
+
+    hf_layer_ids = _optional_sequence(data.get("ple_layer_ids"), "ple_layer_ids") or [2]
+    trunk_index = max(0, int(hf_layer_ids[0]) - 1)
+    ngram_size = _optional_nonnegative_int(data.get("ngram_size"), "ngram_size") or 3
+    heads_per_ngram = (
+        _optional_nonnegative_int(data.get("heads_per_ngram"), "heads_per_ngram") or 8
+    )
+    num_heads = _optional_nonnegative_int(data.get("ple_num_heads"), "ple_num_heads")
+    if num_heads <= 0:
+        num_heads = 2 * heads_per_ngram
+    ple_embed_dim = (
+        _optional_nonnegative_int(data.get("ple_embed_dim"), "ple_embed_dim") or 128
+    )
+    conv_kernel = (
+        _optional_nonnegative_int(data.get("ple_conv_kernel_size"), "ple_conv_kernel_size")
+        or 4
+    )
+    head_offsets = _optional_sequence(
+        data.get("ngram_heads_offsets", data.get("ple_head_offsets")), "ngram_heads_offsets"
+    )
+    head_vocab_sizes = _optional_sequence(
+        data.get("ngram_heads_vocab_sizes", data.get("ple_head_vocab_sizes")),
+        "ngram_heads_vocab_sizes",
+    )
+    layer_multipliers = _optional_sequence(
+        data.get("ngram_layer_multipliers", data.get("layer_multipliers")),
+        "ngram_layer_multipliers",
+    )
+    if len(head_offsets) < num_heads:
+        head_offsets = head_offsets + [0] * (num_heads - len(head_offsets))
+    if len(head_vocab_sizes) < num_heads:
+        head_vocab_sizes = head_vocab_sizes + [0] * (num_heads - len(head_vocab_sizes))
+    if len(layer_multipliers) < ngram_size:
+        layer_multipliers = layer_multipliers + [0] * (ngram_size - len(layer_multipliers))
+    table = _ple_table_section(present=data.get("ple_table_present"))
+    ple = {
+        "hf_layer_ids": list(hf_layer_ids),
+        "trunk_index": trunk_index,
+        "ngram_size": ngram_size,
+        "heads_per_ngram": heads_per_ngram,
+        "num_heads": num_heads,
+        "head_dim": ple_embed_dim,
+        "conv_kernel": conv_kernel,
+        "eos_token_id": _optional_nonnegative_int(
+            data.get("ple_eos_token_id", data.get("eos_token_id")), "eos_token_id"
+        )
+        or 248044,
+        "head_offsets": head_offsets,
+        "head_vocab_sizes": head_vocab_sizes,
+        "layer_multipliers": layer_multipliers,
+        "runtime_gather_required": True,
+        "table": table,
+    }
+    qsa = {
+        "mode": "dense_fallback",
+        "exact": False,
+        "budget": _optional_nonnegative_int(data.get("indexer_budget"), "indexer_budget")
+        or 2048,
+        "compress_ratio": _optional_nonnegative_int(
+            data.get("indexer_compress_ratio"), "indexer_compress_ratio"
+        )
+        or 4,
+        "query_heads": _optional_nonnegative_int(
+            data.get("indexer_n_heads"), "indexer_n_heads"
+        )
+        or 4,
+        "kv_heads": _optional_nonnegative_int(data.get("indexer_kv_heads"), "indexer_kv_heads")
+        or 1,
+        "head_dim": _optional_nonnegative_int(
+            data.get("indexer_head_dim"), "indexer_head_dim"
+        )
+        or 128,
+        "indexer_weights_included": False,
+        "reason": (
+            "no existing top op for per-query block-sparse gather attention; "
+            "dense attention is exact only up to the 2048-token QSA budget"
+        ),
+    }
+    del mtp_layers
+    return hyper_connection, ple, qsa
+
+
+def _qwen4_sections_from_gguf(
+    metadata: dict[str, Any],
+    *,
+    prefix: str,
+    hidden: int,
+    mtp_layers: int,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], tuple[int, ...]]:
+    def _get(key: str) -> Any:
+        return metadata.get(prefix + key)
+
+    hc_count = _optional_nonnegative_int(
+        _get("hyper_connection.count"), "hyper_connection.count"
+    ) or 4
+    hc_lowrank = _optional_nonnegative_int(
+        _get("hyper_connection.low_rank"), "hyper_connection.low_rank"
+    ) or 256
+    hyper_connection = {
+        "count": hc_count,
+        "low_rank": hc_lowrank,
+        "dim": int(hidden) * hc_count,
+        "mixer": "grouped_rms_lowrank_sigmoid",
+    }
+
+    hf_layer_ids = _optional_sequence(_get("ple.layer_ids"), "ple.layer_ids") or [2]
+    trunk_index = max(0, int(hf_layer_ids[0]) - 1)
+    ngram_size = _optional_nonnegative_int(_get("ple.ngram_size"), "ple.ngram_size") or 3
+    heads_per_ngram = (
+        _optional_nonnegative_int(_get("ple.heads_per_ngram"), "ple.heads_per_ngram") or 8
+    )
+    num_heads = _optional_nonnegative_int(_get("ple.num_heads"), "ple.num_heads")
+    if num_heads <= 0:
+        num_heads = 2 * heads_per_ngram
+    head_dim = _optional_nonnegative_int(_get("ple.head_dim"), "ple.head_dim") or 128
+    conv_kernel = _optional_nonnegative_int(_get("ple.conv_kernel"), "ple.conv_kernel") or 4
+    head_offsets = _optional_sequence(_get("ple.head_offsets"), "ple.head_offsets")
+    head_vocab_sizes = _optional_sequence(_get("ple.head_vocab_sizes"), "ple.head_vocab_sizes")
+    layer_multipliers = _optional_sequence(
+        _get("ple.layer_multipliers"), "ple.layer_multipliers"
+    )
+    if len(head_offsets) < num_heads:
+        head_offsets = head_offsets + [0] * (num_heads - len(head_offsets))
+    if len(head_vocab_sizes) < num_heads:
+        head_vocab_sizes = head_vocab_sizes + [0] * (num_heads - len(head_vocab_sizes))
+    if len(layer_multipliers) < ngram_size:
+        layer_multipliers = layer_multipliers + [0] * (ngram_size - len(layer_multipliers))
+    table_rows = _optional_nonnegative_int(_get("ple.table_rows"), "ple.table_rows")
+    table_dim = _optional_nonnegative_int(_get("ple.table_head_dim"), "ple.table_head_dim")
+    table = _ple_table_section(
+        rows=table_rows or QWEN4_PLE_TABLE_ROWS,
+        head_dim=table_dim or head_dim,
+        tensor_pattern=str(_get("ple.tensor_pattern") or QWEN4_PLE_TENSOR_PATTERN),
+        shard_count=_optional_nonnegative_int(
+            _get("ple.shard_count"), "ple.shard_count"
+        )
+        or QWEN4_PLE_TABLE_SHARDS,
+        present=bool(_get("ple.table_present")) if _get("ple.table_present") is not None else None,
+    )
+    ple = {
+        "hf_layer_ids": [int(value) for value in hf_layer_ids],
+        "trunk_index": trunk_index,
+        "ngram_size": ngram_size,
+        "heads_per_ngram": heads_per_ngram,
+        "num_heads": num_heads,
+        "head_dim": head_dim,
+        "conv_kernel": conv_kernel,
+        "eos_token_id": _optional_nonnegative_int(
+            _get("ple.eos_token_id"), "ple.eos_token_id"
+        )
+        or 248044,
+        "head_offsets": head_offsets,
+        "head_vocab_sizes": head_vocab_sizes,
+        "layer_multipliers": layer_multipliers,
+        "runtime_gather_required": True,
+        "table": table,
+    }
+    indexer = {
+        "budget": _optional_nonnegative_int(
+            _get("attention.indexer.budget"), "attention.indexer.budget"
+        )
+        or 2048,
+        "compress_ratio": _optional_nonnegative_int(
+            _get("attention.indexer.compress_ratio"), "attention.indexer.compress_ratio"
+        )
+        or 4,
+        "query_heads": _optional_nonnegative_int(
+            _get("attention.indexer.head_count"), "attention.indexer.head_count"
+        )
+        or 4,
+        "kv_heads": _optional_nonnegative_int(
+            _get("attention.indexer.head_count_kv"), "attention.indexer.head_count_kv"
+        )
+        or 1,
+        "head_dim": _optional_nonnegative_int(
+            _get("attention.indexer.key_length"), "attention.indexer.key_length"
+        )
+        or 128,
+    }
+    qsa = {
+        "mode": "dense_fallback",
+        "exact": False,
+        **indexer,
+        "indexer_weights_included": False,
+        "reason": (
+            "no existing top op for per-query block-sparse gather attention; "
+            "dense attention is exact only up to the 2048-token QSA budget"
+        ),
+    }
+    rope_dimensions = _optional_sequence(
+        _get("rope.dimension_sections"), "rope.dimension_sections"
+    )
+    while rope_dimensions and rope_dimensions[-1] == 0:
+        rope_dimensions.pop()
+    del mtp_layers
+    return hyper_connection, ple, qsa, tuple(rope_dimensions)
 
 
 def _model_info_from_mapping(
@@ -380,6 +679,21 @@ def _model_info_from_mapping(
         ) from exc
 
     layer_types = _derived_layer_types(data, n_layers)
+    mtp_declared = data.get("mtp")
+    mtp_layers = _optional_nonnegative_int(
+        data.get("mtp_num_hidden_layers", data.get("nextn_predict_layers")),
+        "mtp_num_hidden_layers",
+    )
+    if not mtp_layers and isinstance(mtp_declared, (bool, int)):
+        mtp_layers = 1 if bool(mtp_declared) else 0
+    is_qwen4 = str(model_type).lower() in QWEN4_MODEL_TYPES or str(architecture).lower().startswith(
+        "qwen4"
+    )
+    hyper_connection = ple = qsa = None
+    if is_qwen4:
+        hyper_connection, ple, qsa = _qwen4_sections_from_hf(
+            data, hidden=hidden, mtp_layers=mtp_layers
+        )
     resolved_name = name or data.get("_name_or_path") or None
     return ModelInfo(
         architecture=architecture,
@@ -411,13 +725,22 @@ def _model_info_from_mapping(
         shared_expert_intermediate_size=shared_expert,
         layer_types=layer_types,
         linear_attention=_linear_attention_section(data),
-        mtp_num_hidden_layers=_optional_nonnegative_int(
-            data.get("mtp_num_hidden_layers"), "mtp_num_hidden_layers"
-        ),
+        mtp_num_hidden_layers=mtp_layers,
         partial_rotary_factor=partial_rotary_value,
         mrope_section=_mrope_section(data, rope_parameters),
         attention_bias=bool(data.get("attention_bias", False)),
         attn_output_gate=bool(data.get("attn_output_gate", False)),
+        hyper_connection=hyper_connection,
+        ple=ple,
+        qsa=qsa,
+        mtp_weights_present=None,
+        mtp_deferred=bool(is_qwen4 and mtp_layers),
+        mtp_reason=(
+            "M3 Qwen4 graph does not implement MTP; upstream v1 also rejects MTP "
+            "with history KV"
+            if is_qwen4 and mtp_layers
+            else None
+        ),
     )
 
 
@@ -493,6 +816,24 @@ def model_info_from_hf_dir(directory: Path, *, name: str | None = None) -> Model
         "partial_rotary_factor",
         "attention_bias",
         "attn_output_gate",
+        "hc_count",
+        "hc_lowrank",
+        "indexer_n_heads",
+        "indexer_kv_heads",
+        "indexer_head_dim",
+        "indexer_budget",
+        "indexer_compress_ratio",
+        "ngram_size",
+        "ngram_vocab_size_base",
+        "heads_per_ngram",
+        "ple_layer_ids",
+        "ple_conv_kernel_size",
+        "ple_embed_dim",
+        "mtp",
+        "nextn_predict_layers",
+        "ngram_heads_offsets",
+        "ngram_heads_vocab_sizes",
+        "ngram_layer_multipliers",
     )
     for key in optional_keys:
         if key not in raw_mapping:
@@ -567,12 +908,15 @@ def model_info_from_gguf_metadata(
         raise InfoError(f"{prefix}rope.freq_base must be numeric") from exc
 
     lower_architecture = architecture.lower()
-    hybrid = lower_architecture in ("qwen35", "qwen35moe")
+    is_qwen4 = lower_architecture == QWEN4_GGUF_ARCHITECTURE
+    hybrid = lower_architecture in ("qwen35", "qwen35moe") or is_qwen4
     model_type = architecture
     if lower_architecture == "qwen35moe":
         model_type = "qwen3_5_moe"
     elif lower_architecture == "qwen35":
         model_type = "qwen3_5"
+    elif is_qwen4:
+        model_type = "qwen4exp"
 
     mtp_layers = _gguf_int(
         metadata,
@@ -586,7 +930,27 @@ def model_info_from_gguf_metadata(
         n_layers = max(1, n_layers - mtp_layers)
 
     layer_types: tuple[str, ...] = ()
-    if hybrid and n_layers is not None:
+    if is_qwen4 and n_layers is not None:
+        recurrent = metadata.get(prefix + "attention.recurrent_layers")
+        if isinstance(recurrent, (list, tuple)) and recurrent:
+            if len(recurrent) != n_layers:
+                raise InfoError(
+                    f"{prefix}attention.recurrent_layers has {len(recurrent)} entries; "
+                    f"expected {n_layers}"
+                )
+            layer_types = tuple(
+                LINEAR_ATTENTION if bool(value) else FULL_ATTENTION for value in recurrent
+            )
+        else:
+            raw_types = metadata.get(prefix + "layer_types")
+            if isinstance(raw_types, (list, tuple)) and raw_types:
+                layer_types = tuple(str(value) for value in raw_types)
+            else:
+                layer_types = tuple(
+                    FULL_ATTENTION if index % 4 == 3 else LINEAR_ATTENTION
+                    for index in range(n_layers)
+                )
+    elif hybrid and n_layers is not None:
         interval = _gguf_int(
             metadata,
             prefix + "full_attention_interval",
@@ -654,6 +1018,16 @@ def model_info_from_gguf_metadata(
     assert intermediate is not None
     assert max_position is not None
 
+    hyper_connection = ple = qsa = None
+    mrope_section: tuple[int, ...] = ()
+    partial_rotary = float(metadata.get(prefix + "partial_rotary_factor", 1.0))
+    if is_qwen4:
+        hyper_connection, ple, qsa, mrope_section = _qwen4_sections_from_gguf(
+            metadata, prefix=prefix, hidden=hidden, mtp_layers=mtp_layers
+        )
+        if not partial_rotary:
+            partial_rotary = 0.25
+
     resolved_name = name or metadata.get("general.name") or None
     return ModelInfo(
         architecture=architecture,
@@ -682,8 +1056,18 @@ def model_info_from_gguf_metadata(
         layer_types=layer_types,
         linear_attention=linear_attention,
         mtp_num_hidden_layers=mtp_layers,
-        partial_rotary_factor=float(
-            metadata.get(prefix + "partial_rotary_factor", 1.0)
+        partial_rotary_factor=partial_rotary,
+        mrope_section=mrope_section,
+        hyper_connection=hyper_connection,
+        ple=ple,
+        qsa=qsa,
+        mtp_weights_present=(bool(mtp_layers) if is_qwen4 and mtp_layers else None),
+        mtp_deferred=bool(mtp_layers) if is_qwen4 else False,
+        mtp_reason=(
+            "M3 Qwen4 graph does not implement MTP; upstream v1 also rejects MTP "
+            "with history KV"
+            if is_qwen4 and mtp_layers
+            else None
         ),
     )
 
@@ -893,6 +1277,225 @@ def _hybrid_net_plan(
     return NetPlan(tuple(nets), mask_size=mask_size)
 
 
+def _qwen4_net_plan(
+    model: ModelInfo,
+    *,
+    ctx: int,
+    chunk: int,
+    history_kv: bool,
+    include_sample_head: bool,
+    mask_size: int,
+) -> NetPlan:
+    """Qwen4 95-net plan with the 4-stream ``[1,T,8192]`` residual contract."""
+
+    hc = model.hyper_connection or QWEN4_HYPER_CONNECTION_DEFAULTS
+    hc_dim = int(hc.get("dim") or model.hidden_size * int(hc.get("count") or 4))
+    kv_heads = int(model.n_kv_heads)
+    head_dim = int(model.head_dim)
+    linear = model.linear_attention or {}
+    num_value_heads = int(linear.get("num_value_heads", 0))
+    key_head_dim = int(linear.get("key_head_dim", 0))
+    value_head_dim = int(linear.get("value_head_dim", 0))
+    conv_kernel = int(linear.get("conv_kernel_dim", 0))
+    num_key_heads = int(linear.get("num_key_heads", 0))
+    conv_dim = 2 * num_key_heads * key_head_dim + num_value_heads * value_head_dim
+    recurrent_shape = (1, num_value_heads, value_head_dim, value_head_dim)
+    conv_shape = (1, conv_dim, conv_kernel)
+    ple = model.ple or {}
+    ple_trunk = int(ple.get("trunk_index", 1))
+    ple_heads = int(ple.get("num_heads", 16))
+    ple_head_dim = int(ple.get("head_dim", 128))
+    ple_emb_dim = ple_heads * ple_head_dim
+    ple_history_shape = (1, 9, hc_dim)
+
+    nets: list[NetSpec] = []
+    nets.append(
+        NetSpec(
+            name="embedding",
+            role="prefill_embedding",
+            stage="prefill",
+            seq_len=chunk,
+            inputs=(TensorSpec("input_ids", (1, chunk), INT32),),
+            outputs=(TensorSpec("embedding", (1, chunk, hc_dim), BF16),),
+        )
+    )
+    nets.append(
+        NetSpec(
+            name="embedding_cache",
+            role="decode_embedding",
+            stage="decode",
+            seq_len=1,
+            inputs=(TensorSpec("input_ids", (1, 1), INT32),),
+            outputs=(TensorSpec("embedding_cache", (1, 1, hc_dim), BF16),),
+        )
+    )
+
+    history_k_shape = (1, ctx, kv_heads, head_dim)
+    new_kv_shape = (1, chunk, kv_heads, head_dim)
+    for layer in range(model.n_layers):
+        if layer == ple_trunk:
+            nets.append(
+                NetSpec(
+                    name=f"ple_{layer}",
+                    role="prefill_ple",
+                    stage="prefill",
+                    seq_len=chunk,
+                    inputs=(
+                        TensorSpec("input_states", (1, chunk, hc_dim), BF16),
+                        TensorSpec("ple_emb", (1, chunk, ple_emb_dim), BF16),
+                        TensorSpec("ple_history", ple_history_shape, BF16),
+                    ),
+                    outputs=(
+                        TensorSpec("output_states", (1, chunk, hc_dim), BF16),
+                        TensorSpec("ple_history", ple_history_shape, BF16),
+                    ),
+                )
+            )
+            nets.append(
+                NetSpec(
+                    name=f"ple_cache_{layer}",
+                    role="decode_ple",
+                    stage="decode",
+                    seq_len=1,
+                    inputs=(
+                        TensorSpec("input_states", (1, 1, hc_dim), BF16),
+                        TensorSpec("ple_emb", (1, 1, ple_emb_dim), BF16),
+                        TensorSpec("ple_history", ple_history_shape, BF16),
+                    ),
+                    outputs=(
+                        TensorSpec("output_states", (1, 1, hc_dim), BF16),
+                        TensorSpec("ple_history", ple_history_shape, BF16),
+                    ),
+                )
+            )
+
+        if model.layer_type(layer) == FULL_ATTENTION:
+            nets.append(
+                NetSpec(
+                    name=f"block_{layer}",
+                    role="prefill_block",
+                    stage="prefill",
+                    seq_len=chunk,
+                    inputs=(
+                        TensorSpec("input_states", (1, chunk, hc_dim), BF16),
+                        TensorSpec("position_ids", (4, chunk), INT32),
+                    ),
+                    outputs=(
+                        TensorSpec("output_states", (1, chunk, hc_dim), BF16),
+                        TensorSpec("k_cache", new_kv_shape, BF16),
+                        TensorSpec("v_cache", new_kv_shape, BF16),
+                    ),
+                    weights=("attention_mask.weight",),
+                )
+            )
+            if history_kv:
+                nets.append(
+                    NetSpec(
+                        name=f"block_kv_{layer}",
+                        role="prefill_history_block",
+                        stage="prefill",
+                        seq_len=chunk,
+                        inputs=(
+                            TensorSpec("input_states", (1, chunk, hc_dim), BF16),
+                            TensorSpec("position_ids", (4, chunk), INT32),
+                            TensorSpec("history_k", history_k_shape, BF16),
+                            TensorSpec("history_v", history_k_shape, BF16),
+                        ),
+                        outputs=(
+                            TensorSpec("output_states", (1, chunk, hc_dim), BF16),
+                            TensorSpec("k_cache", new_kv_shape, BF16),
+                            TensorSpec("v_cache", new_kv_shape, BF16),
+                        ),
+                        weights=("attention_mask.weight",),
+                    )
+                )
+            nets.append(
+                NetSpec(
+                    name=f"block_cache_{layer}",
+                    role="decode_block",
+                    stage="decode",
+                    seq_len=1,
+                    inputs=(
+                        TensorSpec("input_states", (1, 1, hc_dim), BF16),
+                        TensorSpec("position_ids", (4, 1), INT32),
+                        TensorSpec("attention_mask", (1, 1, 1, ctx + 1), BF16),
+                        TensorSpec("history_k", history_k_shape, BF16),
+                        TensorSpec("history_v", history_k_shape, BF16),
+                    ),
+                    outputs=(
+                        TensorSpec("output_states", (1, 1, hc_dim), BF16),
+                        TensorSpec("k_cache", (1, 1, kv_heads, head_dim), BF16),
+                        TensorSpec("v_cache", (1, 1, kv_heads, head_dim), BF16),
+                    ),
+                )
+            )
+            continue
+
+        prefill_inputs = [
+            TensorSpec("input_states", (1, chunk, hc_dim), BF16),
+            TensorSpec("recurrent_states", recurrent_shape, BF16),
+        ]
+        if history_kv:
+            prefill_inputs.append(TensorSpec("conv_states", conv_shape, BF16))
+        nets.append(
+            NetSpec(
+                name=f"block_{layer}",
+                role="prefill_block",
+                stage="prefill",
+                seq_len=chunk,
+                inputs=tuple(prefill_inputs),
+                outputs=(
+                    TensorSpec("output_states", (1, chunk, hc_dim), BF16),
+                    TensorSpec("conv_state", conv_shape, BF16),
+                ),
+            )
+        )
+        nets.append(
+            NetSpec(
+                name=f"block_cache_{layer}",
+                role="decode_block",
+                stage="decode",
+                seq_len=1,
+                inputs=(
+                    TensorSpec("input_states", (1, 1, hc_dim), BF16),
+                    TensorSpec("conv_state", conv_shape, BF16),
+                    TensorSpec("recurrent_state", recurrent_shape, BF16),
+                ),
+                outputs=(
+                    TensorSpec("output_states", (1, 1, hc_dim), BF16),
+                    TensorSpec("conv_state", conv_shape, BF16),
+                ),
+            )
+        )
+
+    nets.append(
+        NetSpec(
+            name="lm_head",
+            role="lm_head",
+            stage="output",
+            seq_len=1,
+            inputs=(TensorSpec("input_states", (1, 1, hc_dim), BF16),),
+            outputs=(
+                (TensorSpec("token_id", (1, 1), INT32),)
+                if not include_sample_head
+                else (TensorSpec("logits", (1, model.vocab_size), BF16),)
+            ),
+        )
+    )
+    if include_sample_head:
+        nets.append(
+            NetSpec(
+                name="greedy_head",
+                role="sample_head",
+                stage="output",
+                seq_len=1,
+                inputs=(TensorSpec("m_logits", (1, model.vocab_size), BF16),),
+                outputs=(TensorSpec("token_id", (1, 1), INT32),),
+            )
+        )
+    return NetPlan(tuple(nets), mask_size=mask_size)
+
+
 def build_net_plan(
     model: ModelInfo,
     *,
@@ -910,6 +1513,16 @@ def build_net_plan(
     linear-attention layers.
     """
 
+    if model.is_qwen4 and model.layer_types:
+        resolved_chip = chip or "cv84x6"
+        return _qwen4_net_plan(
+            model,
+            ctx=ctx,
+            chunk=chunk,
+            history_kv=history_kv,
+            include_sample_head=include_sample_head,
+            mask_size=mask_size_for_chip(resolved_chip),
+        )
     if model.is_hybrid and model.layer_types:
         resolved_chip = chip or "cv84x6"
         return _hybrid_net_plan(
@@ -1112,6 +1725,55 @@ def format_model_summary(
             f"  partial_rotary_factor: {model.partial_rotary_factor} "
             f"mrope_section: {list(model.mrope_section)}"
         )
+    if model.is_qwen4:
+        hc = model.hyper_connection or QWEN4_HYPER_CONNECTION_DEFAULTS
+        lines.append(
+            f"  hyper_connection: streams={hc.get('count')} low_rank={hc.get('low_rank')} "
+            f"dim={hc.get('dim')} mixer={hc.get('mixer')}"
+        )
+        ple = model.ple or {}
+        table = ple.get("table") or {}
+        lines.append(
+            f"  ple: hf_layer_ids={list(ple.get('hf_layer_ids') or [])} "
+            f"trunk_index={ple.get('trunk_index')} ngram_size={ple.get('ngram_size')} "
+            f"heads={ple.get('num_heads')}x{ple.get('head_dim')} "
+            f"conv_kernel={ple.get('conv_kernel')} eos={ple.get('eos_token_id')}"
+        )
+        lines.append(
+            f"  ple table: rows={table.get('rows')} head_dim={table.get('head_dim')} "
+            f"bytes={format_bytes(int(table.get('bytes') or 0))} "
+            f"included={table.get('included')} "
+            "(external host/SSD table; never part of the bmodel)"
+        )
+        qsa = model.qsa or {}
+        lines.append(
+            f"  qsa: mode={qsa.get('mode')} exact={qsa.get('exact')} "
+            f"budget={qsa.get('budget')} compress_ratio={qsa.get('compress_ratio')} "
+            f"heads={qsa.get('query_heads')}/{qsa.get('kv_heads')}x{qsa.get('head_dim')} "
+            f"indexer_weights_included={qsa.get('indexer_weights_included')}"
+        )
+        lines.append(
+            "  qsa limitation: dense fallback is exact only up to the 2048-token "
+            "QSA budget; no exact-QSA or Qwen4 parity claim is made"
+        )
+        lines.append(
+            f"  qwen4 nets: {len(plan.nets)} total; "
+            f"{len(plan.by_role('prefill_ple'))} prefill_ple, "
+            f"{len(plan.by_role('prefill_block'))} block, "
+            f"{len(plan.by_role('prefill_history_block'))} block_kv, "
+            f"{len(plan.by_role('decode_block'))} block_cache, "
+            f"{len(plan.by_role('lm_head'))} lm_head"
+        )
+        lines.append(
+            f"  qwen4 layer split: "
+            f"{len(model.full_attention_layers())} full_attention, "
+            f"{len(model.linear_attention_layers())} linear_attention"
+        )
+        lines.append(
+            f"  qwen4 mtp: declared={model.mtp_num_hidden_layers >= 1} "
+            f"weights_present={model.mtp_weights_present} "
+            f"deferred={model.mtp_deferred} reason={model.mtp_reason}"
+        )
     lines.append("")
     lines.append("Resolved policy:")
     lines.append(f"  chip: {policy.chip}")
@@ -1185,6 +1847,15 @@ def format_model_summary(
     )
     lines.append(f"  decode workspace: {format_bytes(estimate.decode_workspace_bytes)}")
     lines.append(f"  total: {format_bytes(estimate.total_bytes)}")
+    if getattr(estimate, "external_ple_table_bytes", 0):
+        lines.append(
+            f"  external PLE table (host/SSD, excluded): "
+            f"{format_bytes(estimate.external_ple_table_bytes)}"
+        )
+        lines.append(
+            f"  PLE history state: {format_bytes(estimate.ple_state_bytes)} "
+            f"shape={list(estimate.ple_history_shape or [])}"
+        )
     lines.append(
         f"  headroom note: add about {format_bytes(estimate.headroom_bytes)} "
         "(25%) for allocator and runtime overhead"

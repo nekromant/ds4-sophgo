@@ -30,6 +30,14 @@ FORBIDDEN_FLAGS = ("--gen_test_input",)
 SMALL_VALIDATION_NETS = (EMBEDDING_CACHE, LM_HEAD, GREEDY_HEAD, SAMPLE_HEAD)
 
 
+def _is_ple_cache(net: str) -> bool:
+    return net.startswith("ple_cache_")
+
+
+def _is_ple_prefill(net: str) -> bool:
+    return net.startswith("ple_") and not _is_ple_cache(net)
+
+
 @dataclass(frozen=True)
 class DeployTask:
     net: str
@@ -86,6 +94,8 @@ def _quant_flags(net: str, recipe: DeployRecipe) -> list[str]:
         return ["--quantize", "bf16", "--quant_input", "--quant_output"]
     if net == LM_HEAD:
         return ["--quantize", "bf16", "--quant_input"]
+    if _is_ple_prefill(net) or _is_ple_cache(net):
+        return ["--quantize", "bf16", "--quant_input", "--quant_output"]
     if net.startswith("block_"):
         flags = [
             "--quantize",
@@ -117,6 +127,8 @@ def _conditional_flags(net: str, recipe: DeployRecipe) -> list[str]:
     # does not.  Keep that distinction and never add --dynamic to cache nets.
     if (net.startswith("block_") and not net.startswith("block_cache_")) and recipe.dynamic:
         flags.append("--dynamic")
+    if _is_ple_prefill(net) and recipe.dynamic:
+        flags.append("--dynamic")
     if net.startswith("block_") and recipe.disable_layer_group:
         flags.append("--disable_layer_group")
     if recipe.is_linear_cache(net):
@@ -134,7 +146,7 @@ def build_deploy_task(
     layer_dir: Path,
     log_dir: Path,
 ) -> DeployTask:
-    if net.startswith("block_cache_"):
+    if net.startswith("block_cache_") or _is_ple_cache(net):
         addr_mode = recipe.cache_addr_mode
     elif net in (GREEDY_HEAD, SAMPLE_HEAD):
         addr_mode = recipe.head_addr_mode

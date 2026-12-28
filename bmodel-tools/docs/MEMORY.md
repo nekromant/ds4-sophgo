@@ -19,6 +19,28 @@ Explicit `--workers` is an operator override and skips automatic reduction.
 `chunk` is never silently raised to `ctx`; an impossible combination fails with
 a clear diagnostic.
 
+## Qwen4 accounting (M3)
+
+Qwen4 adds HC and PLE weights and state on top of the hybrid MoE formula:
+
+- HC: 40 layers x two mixers x (`hc_dim x low_rank` down, `low_rank x hc_dim`
+  up, `hc_dim x hc_count` inject), BF16, with `hc_dim = hidden * 4 = 8192` and
+  `low_rank = 256`.
+- PLE branch: key `2048x8192`, value `2048x2048`, depthwise conv `8192x4`, and
+  the three grouped norms, BF16.
+- PLE history: `9 x 8192 x F32 = 294,912` bytes, recorded as
+  `kv.ple_state_bytes` / `kv.ple_history_shape`.
+- External table: **40,960,917,504 bytes** (38.15 GiB) BF16.  It is a separate
+  `external_ple_table_bytes` field and is **never** part of `weights_bytes`,
+  `total_bytes`, or the device budget.  Adding it would push the 8K total past
+  the 32 GiB `cv84x6` budget, so the estimate deliberately excludes it.
+- 8K planning total: ~20.7 GB, including weights, full-attention KV, linear
+  state, PLE state, prefill activation, and decode workspace.  It is below the
+  32 GiB `cv84x6` budget and rejected on bm1684x.
+- The prefill activation estimate includes the 8192-wide residual and the PLE
+  branch; it remains guidance because the compiler tiles the attention score
+  matrix and may reuse buffers.
+
 ## History KV and streaming
 
 - With history KV on, the plan adds `block_kv_{i}` (`prefill_history_block`) at

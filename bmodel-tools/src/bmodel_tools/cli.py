@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from . import defaults, info, memory, source
@@ -179,6 +180,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run the single-layer block_kv/block_cache probe at --ctx before the full stage",
     )
+    convert_options.add_argument(
+        "--tokenizer-gguf",
+        metavar="PATH",
+        help=(
+            "Qwen4 conversion only: copy metadata/tokenizer from a qwen4exp GGUF "
+            "(n_tensors=0); also via BMODEL_TOOLS_QWEN4_TOKENIZER_GGUF"
+        ),
+    )
+    convert_options.add_argument(
+        "--ple-table",
+        metavar="PATH",
+        help=(
+            "Qwen4 conversion only: record the external PLE table path without "
+            "copying, hashing, or including it in the bmodel"
+        ),
+    )
     return parser
 
 
@@ -255,6 +272,10 @@ def _reject_convert_only_options(args: argparse.Namespace, mode: str) -> None:
         rejected.append("--combine-mode")
     if getattr(args, "source_quant", "auto") != "auto":
         rejected.append("--source-quant")
+    if getattr(args, "tokenizer_gguf", None) is not None:
+        rejected.append("--tokenizer-gguf")
+    if getattr(args, "ple_table", None) is not None:
+        rejected.append("--ple-table")
     if rejected:
         raise UsageError(
             f"{', '.join(rejected)} only applies to conversion; remove it for --{mode}"
@@ -306,6 +327,20 @@ def _run_info(args: argparse.Namespace) -> int:
         compute_hashes=False,
     )
     model = info.load_model_info(resolved)
+    if model.is_qwen4:
+        ple = dict(model.ple or {})
+        table = dict(ple.get("table") or {})
+        if resolved.external_table is not None:
+            table.update(resolved.external_table)
+            table["included"] = False
+        else:
+            table.setdefault("present", False)
+        ple["table"] = table
+        model = replace(
+            model,
+            ple=ple,
+            mtp_weights_present=resolved.mtp_weights_present,
+        )
     policy = defaults.resolve_policy(
         model,
         source_slug=defaults.slug_from_source(args.source),
@@ -377,6 +412,8 @@ def _run_convert(args: argparse.Namespace) -> int:
         source_quant=args.source_quant,
         combine_mode=args.combine_mode,
         reference_base_model=True if args.reference_base_model else None,
+        tokenizer_gguf=args.tokenizer_gguf,
+        ple_table=args.ple_table,
     )
     if args.smoke_layers:
         report = convert.run_layer_smoke(plan, options=options)

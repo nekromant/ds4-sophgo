@@ -29,12 +29,15 @@ SOURCE_KINDS = ("hf_repo", "local_hf", "local_gguf")
 KNOWN_NET_ROLES = (
     "prefill_embedding",
     "decode_embedding",
+    "prefill_ple",
+    "decode_ple",
     "prefill_block",
     "prefill_history_block",
     "decode_block",
     "lm_head",
     "sample_head",
 )
+QWEN4_NET_ROLES = ("prefill_ple", "decode_ple")
 KNOWN_STAGES = ("prefill", "decode", "output")
 _REQUIRED_TOP = (
     "manifest_version",
@@ -256,6 +259,11 @@ def build_manifest(
     if hybrid:
         full_kv = int(len(full_layers)) * int(policy.ctx) * kv_per_token
         linear_state = linear_state_bytes(model)
+        ple_state = 0
+        if getattr(model, "is_qwen4", False):
+            from .memory import ple_state_bytes as _ple_state_bytes
+
+            ple_state = _ple_state_bytes(model)
         kv_section: dict[str, Any] = {
             "layout": "hybrid_full_kv_and_linear_state",
             "dtype": "bf16",
@@ -270,8 +278,15 @@ def build_manifest(
             "linear_attention_layers": len(linear_layers),
             "full_kv_bytes": full_kv,
             "linear_state_bytes": linear_state,
-            "combined_total_bytes": full_kv + linear_state,
+            "combined_total_bytes": full_kv + linear_state + ple_state,
         }
+        if getattr(model, "is_qwen4", False):
+            hc_dim = int(
+                (getattr(model, "hyper_connection", None) or {}).get("dim")
+                or model.hidden_size * 4
+            )
+            kv_section["ple_state_bytes"] = ple_state
+            kv_section["ple_history_shape"] = [1, 9, hc_dim]
     else:
         kv_section = {
             "layout": "per_layer_k_v",
@@ -414,6 +429,57 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
             raise ManifestError("manifest field 'model.mtp.num_hidden_layers' must be >= 0")
         if "deferred" in mtp:
             _require_bool(mtp["deferred"], "model.mtp.deferred")
+        if "weights_present" in mtp and mtp["weights_present"] is not None:
+            _require_bool(mtp["weights_present"], "model.mtp.weights_present")
+        if "reason" in mtp and mtp["reason"] is not None:
+            _require_string(mtp["reason"], "model.mtp.reason")
+    if "hyper_connection" in model:
+        hc = _require_mapping(model["hyper_connection"], "model.hyper_connection")
+        for key in ("count", "low_rank", "dim"):
+            _require_positive_int(hc.get(key), f"model.hyper_connection.{key}")
+        _require_string(hc.get("mixer"), "model.hyper_connection.mixer")
+    if "ple" in model:
+        ple = _require_mapping(model["ple"], "model.ple")
+        for key in ("trunk_index", "ngram_size", "heads_per_ngram", "num_heads", "head_dim"):
+            _require_positive_int(ple.get(key), f"model.ple.{key}")
+        _require_positive_int(ple.get("conv_kernel"), "model.ple.conv_kernel")
+        _require_positive_int(ple.get("eos_token_id"), "model.ple.eos_token_id")
+        for key in ("head_offsets", "head_vocab_sizes", "layer_multipliers"):
+            values = ple.get(key)
+            if not isinstance(values, list):
+                raise ManifestError(f"manifest field 'model.ple.{key}' must be an array")
+            for index, value in enumerate(values):
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ManifestError(
+                        f"model.ple.{key}[{index}] must be a non-negative integer"
+                    )
+        _require_bool(ple.get("runtime_gather_required"), "model.ple.runtime_gather_required")
+        table = _require_mapping(ple.get("table"), "model.ple.table")
+        for key in ("shard_count", "rows", "head_dim", "row_bytes", "bytes"):
+            _require_positive_int(table.get(key), f"model.ple.table.{key}")
+        _require_string(table.get("dtype"), "model.ple.table.dtype")
+        _require_string(table.get("tensor_pattern"), "model.ple.table.tensor_pattern")
+        _require_bool(table.get("included"), "model.ple.table.included")
+        if table.get("present") is not None:
+            _require_bool(table["present"], "model.ple.table.present")
+        if table["rows"] * table["row_bytes"] != table["bytes"]:
+            raise ManifestError(
+                "model.ple.table.bytes must be rows * row_bytes (the external table "
+                "is never part of weights_bytes)"
+            )
+        if table.get("included"):
+            raise ManifestError("model.ple.table.included must be false in M3")
+    if "qsa" in model:
+        qsa = _require_mapping(model["qsa"], "model.qsa")
+        for key in ("budget", "compress_ratio", "query_heads", "kv_heads", "head_dim"):
+            _require_positive_int(qsa.get(key), f"model.qsa.{key}")
+        if qsa.get("mode") != "dense_fallback":
+            raise ManifestError("model.qsa.mode must be 'dense_fallback' in M3")
+        _require_bool(qsa.get("exact"), "model.qsa.exact")
+        _require_bool(
+            qsa.get("indexer_weights_included"), "model.qsa.indexer_weights_included"
+        )
+        _require_string(qsa.get("reason"), "model.qsa.reason")
 
     policy = _require_mapping(manifest["policy"], "policy")
     _require_keys(policy, _REQUIRED_POLICY_KEYS, "policy")
@@ -493,6 +559,21 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
         raise ManifestError("manifest must contain prefill_block nets")
     if roles.get("decode_block", 0) == 0:
         raise ManifestError("manifest must contain decode_block nets")
+    qwen4 = "ple" in model or "hyper_connection" in model
+    if qwen4:
+        for role in QWEN4_NET_ROLES:
+            if roles.get(role, 0) != 1:
+                raise ManifestError(
+                    f"Qwen4 manifests must contain exactly one {role} net at layer 1"
+                )
+        for entry in nets:
+            name = str(entry["name"])
+            if name.startswith("ple_") and name not in ("ple_1", "ple_cache_1"):
+                raise ManifestError(f"Qwen4 PLE nets are only valid at layer 1, got {name}")
+        if roles.get("sample_head", 0):
+            raise ManifestError("Qwen4 M3 uses a top-k lm_head and plans no sample head")
+    elif roles.get("prefill_ple", 0) or roles.get("decode_ple", 0):
+        raise ManifestError("PLE nets require the Qwen4 manifest sections")
 
     kv = _require_mapping(manifest["kv"], "kv")
     _require_keys(kv, _REQUIRED_KV_KEYS, "kv")
@@ -528,11 +609,24 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
             )
         if kv.get("full_kv_bytes") != kv["total_bytes"]:
             raise ManifestError("kv.full_kv_bytes must match kv.total_bytes")
+        if "ple_state_bytes" in kv:
+            _require_positive_int(kv["ple_state_bytes"], "kv.ple_state_bytes")
+            shape = kv.get("ple_history_shape")
+            if shape is not None:
+                if not isinstance(shape, list) or not shape:
+                    raise ManifestError("kv.ple_history_shape must be a non-empty array")
+                for index, dim in enumerate(shape):
+                    _require_positive_int(dim, f"kv.ple_history_shape[{index}]")
         if "combined_total_bytes" in kv:
-            expected_combined = kv["total_bytes"] + kv["linear_state_bytes"]
+            expected_combined = (
+                kv["total_bytes"]
+                + kv["linear_state_bytes"]
+                + int(kv.get("ple_state_bytes", 0) or 0)
+            )
             if kv["combined_total_bytes"] != expected_combined:
                 raise ManifestError(
-                    "kv.combined_total_bytes must be full_kv_bytes + linear_state_bytes"
+                    "kv.combined_total_bytes must be full_kv_bytes + linear_state_bytes "
+                    "+ ple_state_bytes"
                 )
     elif kv["n_layers"] != model["n_layers"]:
         raise ManifestError("kv.n_layers must match model.n_layers")
@@ -586,6 +680,27 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
                 _require_string(value, f"source.quantization.dynamic_patterns[{index}]")
     if "mtp_weights_present" in source and source["mtp_weights_present"] is not None:
         _require_bool(source["mtp_weights_present"], "source.mtp_weights_present")
+    if "weight_identity" in source:
+        if source["weight_identity"] not in (
+            "exact_finetune",
+            "base_or_other",
+            "unknown",
+        ):
+            raise ManifestError(
+                "manifest field 'source.weight_identity' has unknown value "
+                f"{source['weight_identity']!r}"
+            )
+    if "exact_finetune" in source:
+        _require_bool(source["exact_finetune"], "source.exact_finetune")
+    if "external_table" in source and source["external_table"] is not None:
+        table = _require_mapping(source["external_table"], "source.external_table")
+        for key in ("shard_count", "rows", "head_dim", "bytes"):
+            _require_positive_int(table.get(key), f"source.external_table.{key}")
+        _require_bool(table.get("included"), "source.external_table.included")
+        if table["included"]:
+            raise ManifestError("source.external_table.included must be false in M3")
+    if "metadata_only" in source and source["metadata_only"] is not None:
+        _require_bool(source["metadata_only"], "source.metadata_only")
 
     if "stages" in manifest and manifest["stages"] is not None:
         stages = _require_mapping(manifest["stages"], "stages")
@@ -701,6 +816,24 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
         _require_string(comparison["report_path"], "comparison.report_path")
         if comparison["reference"] is not None:
             _require_string(comparison["reference"], "comparison.reference")
+        if "self_check" in comparison and comparison["self_check"] is not None:
+            check = _require_mapping(comparison["self_check"], "comparison.self_check")
+            if check.get("status") not in ("pass", "fail"):
+                raise ManifestError(
+                    "manifest field 'comparison.self_check.status' must be 'pass' or 'fail'"
+                )
+            _require_positive_int(
+                check.get("expected_nets"), "comparison.self_check.expected_nets"
+            )
+            issues = check.get("issues")
+            if not isinstance(issues, list):
+                raise ManifestError("comparison.self_check.issues must be an array")
+            for index, issue in enumerate(issues):
+                _require_string(issue, f"comparison.self_check.issues[{index}]")
+            if check.get("approximation") is not None:
+                _require_string(
+                    check["approximation"], "comparison.self_check.approximation"
+                )
 
 
 def write_manifest(

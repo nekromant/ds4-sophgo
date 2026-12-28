@@ -12,6 +12,7 @@ from .errors import PolicyError
 
 DEFAULT_CHIP = "bm1684x"
 HYBRID_DEFAULT_CHIP = "cv84x6"
+QWEN4_MODEL_TYPES = ("qwen4_moe", "qwen4_moe_text", "qwen4exp")
 DEFAULT_QUANT = "w4bf16"
 DEFAULT_CTX_LIMIT = 8192
 HYBRID_DEFAULT_CTX = 8192
@@ -142,10 +143,18 @@ def quant_recipe(
     return recipe
 
 
+def is_qwen4_model(model_info: Any) -> bool:
+    return bool(getattr(model_info, "is_qwen4", False)) or str(
+        getattr(model_info, "model_type", "")
+    ).lower() in QWEN4_MODEL_TYPES
+
+
 def is_hybrid_model(model_info: Any) -> bool:
     return bool(getattr(model_info, "layer_types", ())) or str(
         getattr(model_info, "model_type", "")
-    ).lower() in ("qwen3_5", "qwen3_5_moe", "qwen35", "qwen35moe")
+    ).lower() in ("qwen3_5", "qwen3_5_moe", "qwen35", "qwen35moe") or is_qwen4_model(
+        model_info
+    )
 
 
 def default_chip_for(model_info: Any) -> str:
@@ -230,9 +239,15 @@ def resolve_policy(
     """
 
     hybrid = is_hybrid_model(model_info)
+    qwen4 = is_qwen4_model(model_info)
     resolved_chip = _normalize_choice(
         chip or default_chip_for(model_info), SUPPORTED_CHIPS, "chip"
     )
+    if qwen4 and resolved_chip == "bm1684x":
+        raise PolicyError(
+            "the Qwen4-35B-A3B target cannot fit the 16 GiB bm1684x device budget; "
+            "use --chip cv84x6 (4-core) or lower the context"
+        )
     resolved_quant = _normalize_choice(quant or DEFAULT_QUANT, SUPPORTED_QUANTS, "quantization")
 
     max_position = getattr(model_info, "max_position_embeddings", None)
