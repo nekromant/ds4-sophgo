@@ -372,3 +372,56 @@ weight shards were deleted after hashing (`source_deleted_after_layers=true`);
 32K/256K are `not_attempted` with reasons.  `comparison.json` is
 `structural=skipped`, `reference_scope=none`, numeric/KLD `skipped`, plus a
 separate `plan_self_check=pass` for the plan/artifact signature check.
+
+## Distribution layout (M4)
+
+`bmodel-publish` stages one bmodel for one explicit HF model repo. The staging
+root is a publication contract rather than the converter output layout:
+
+```text
+README.md              # generated model card (labels + limitations)
+LICENSE                # Apache-2.0 text for the distributed artifact
+NOTICE                 # source/compiler/runtime attribution
+CHECKSUMS.sha256       # sorted sha256sum-compatible hashes
+distribution.json      # machine contract, version 1
+model.bmodel
+tokenizer.gguf
+manifest.json
+config/
+comparison.json
+state.json             # optional when present
+logs/model_tool_info.txt
+logs/ds4_inspect.txt
+```
+
+Required source files are `model.bmodel`, `tokenizer.gguf`, `manifest.json`,
+`comparison.json`, and a non-empty `config/`. `state.json` and the two named logs
+are optional. The staging tree never includes `layers/`, `tree/`,
+`combine-tmp/`, per-net bmodels, MLIR, npz, `*.safetensors`, other `.gguf` files,
+or unlisted scratch; the publisher fails and names the first forbidden path
+instead of silently omitting it.
+
+`manifest.json` is consumed unchanged. The validator cross-checks the actual
+bmodel SHA-256/size against, in order, `comparison.target.sha256`,
+`manifest.stages.<ctx>.bmodel_sha256`, and an explicit
+`--expect-bmodel-sha256`; all existing sources must agree and at least one must
+exist. It also checks `compile.combined_bmodel_bytes`, stage bytes, net counts,
+and a structural or plan self-check result.
+
+`distribution.json` v1 records `distribution_version`, `kind`, `hf_repo`,
+`created_at`, artifact identity/hashes/sizes, provenance (source repo/revision/
+quantization/shard hashes, tool/Python/`tpu_mlir`, combine mode, commands),
+`publication`, a mandatory `labels` block, the full-Qwen4 `target_gap`, and a
+sorted hashed `files` list. It does not hash itself. `CHECKSUMS.sha256` covers
+every published regular file except itself, including `distribution.json`, and
+both metadata files are written atomically with sorted JSON keys and LF endings.
+
+Labels are `public_analogue_baseline`, `converter_proof`, or `target_model`.
+The Qwen3.6 8K artifact is a public analogue baseline (93 nets,
+21,653,549,056 bytes), never Qwen4/target. The Qwen4 mini is a 14-net,
+8,290,304-byte converter proof, never 35B quality/target. A future
+`target_model` requires the real 95-net inventory, `ctx=8192`, `chunk=2048`, and
+a passing Qwen4 self-check. Numeric parity/KLD is recorded as `skipped` unless
+`comparison.json` records a pass.
+
+See [Distribution](DISTRIBUTION.md) for the publish/fetch workflow.

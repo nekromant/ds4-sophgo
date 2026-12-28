@@ -22,6 +22,8 @@ dependencies = []
 [project.scripts]
 bmodel-tools = "bmodel_tools.cli:main"
 bmodel-compare = "bmodel_tools.compare_cli:main"
+bmodel-publish = "bmodel_tools.distribution.publish:main"
+bmodel-fetch = "bmodel_tools.distribution.fetch:main"
 
 [project.optional-dependencies]
 dev = [
@@ -33,6 +35,9 @@ dev = [
 
 [tool.setuptools]
 package-dir = { "" = "src" }
+
+[tool.setuptools.package-data]
+"bmodel_tools.distribution" = ["APACHE-2.0.txt"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

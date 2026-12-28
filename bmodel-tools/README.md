@@ -88,6 +88,50 @@ Useful options include `--file` for a GGUF file inside an HF repo, `--revision`,
 `--numeric-backend {auto,bmrt,sim,none}`, and `--ds4`.  Run
 `bmodel-tools --help` for the full list.
 
+## Distribution (M4)
+
+Publication and fetch are separate console scripts, not a fourth mode:
+
+```bash
+bmodel-publish --input ./out/qwen36-8k \
+  --repo-id <org>/bmodel-qwen36-35b-a3b-8k-cv84x6 \
+  --kind public_analogue_baseline          # dry-run local staging by default
+
+bmodel-fetch <org>/bmodel-qwen36-35b-a3b-8k-cv84x6 \
+  --local-dir ./bmodels/qwen36-8k
+bmodel-fetch --from-dir ./bmodels/qwen36-8k # offline verify; no HF call
+```
+
+The staging root contains `model.bmodel`, `tokenizer.gguf`, `manifest.json`,
+`config/`, `comparison.json`, `README.md`, `LICENSE`, `NOTICE`,
+`CHECKSUMS.sha256`, and `distribution.json`; `state.json` and two logs are
+optional. `layers/`, `tree/`, `combine-tmp/`, per-net bmodels, MLIR, npz, and
+`*.safetensors` are refused. Labels are exactly `public_analogue_baseline`,
+`converter_proof`, or `target_model`.
+
+Dry-run validates the manifest, bmodel/comparison/stage hashes, sizes, required
+files, forbidden files, and labels, then writes the card and deterministic
+metadata without any network call or token read. `--upload` additionally requires
+an explicit repo id, token (`--token` or `HF_TOKEN`), and `--approve-license
+NOTE`; `--create-repo` is explicit. M4 performed **no upload**.
+
+`bmodel-fetch` validates `distribution.json`/`CHECKSUMS.sha256`/README labels
+before downloading the large bmodel, verifies hashes/sizes, rejects LFS
+pointers/truncation, cross-checks the manifest/comparison, and prints:
+
+```bash
+ds4 -m <dir>/tokenizer.gguf --tpu --bmodel <dir>/model.bmodel --inspect
+```
+
+Current ds4 is expected to reject the compact metadata GGUF; `config/` is a
+converter/reproduction fallback, not a ds4 `-m` substitute, and a compatible
+tokenizer can be selected with `--ds4-gguf PATH`. The TPU executor is not
+implemented: fetch is download + parse/load/inspect, not inference. Verify with
+`sha256sum -c CHECKSUMS.sha256`. The full Qwen4 8K remains `not_available`
+(61.67 GiB free vs ~128.23 GiB required; ~12.5 GiB RAM vs >=32 GiB recommended)
+and is never replaced by a relabeled Qwen3.6 artifact. See
+[Distribution](docs/DISTRIBUTION.md).
+
 ## Defaults
 
 | Setting | Default |
@@ -370,6 +414,7 @@ Make targets: `install`, `install-dev`, `install-tpu`, `test`, `lint`, `info`,
 - [Architecture](docs/ARCHITECTURE.md) — data flow, compiler adapter, scheduler.
 - [Memory policy](docs/MEMORY.md) — chunk vs. ctx, KV, per-layer streaming.
 - [Artifacts](docs/ARTIFACTS.md) — output layout, manifest v1, state, compact GGUF.
+- [Distribution](docs/DISTRIBUTION.md) — M4 layout, publish/fetch, labels, checksums.
 - [Environment](docs/ENVIRONMENT.md) — host vs. Python 3.10 compiler image.
 
 ## M1 non-goals (still true for M1)

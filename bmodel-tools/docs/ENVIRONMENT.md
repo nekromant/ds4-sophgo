@@ -18,10 +18,19 @@ python3 -m venv .venv
 
 Host requirements:
 
-- `huggingface_hub` — `snapshot_download`, `HF_HOME` handling
+- `huggingface_hub` — `snapshot_download`, `HF_HOME` handling, and optional
+  publication (`bmodel-publish --upload` / `bmodel-fetch`); not needed for the
+  local dry-run/staging or `--from-dir` path
 - `transformers` — HF config parsing and tokenizer fallback
 - `numpy` — GGUF/synthetic fixture support
 - `gguf` — optional ecosystem dependency; the tool ships a small local reader
+
+The distribution scripts use the same host environment. `huggingface_hub` is
+optional for publication only: `bmodel-publish` defaults to local dry-run and
+does not import or call it, and `bmodel-fetch --from-dir` is fully offline. No
+compiler, `tpu_mlir`, device, source weights, or token is needed for staging and
+local verification. An actual `--upload` needs an HF token and written license
+approval; M4 did not upload anything.
 
 The host path must remain installable on Python 3.13.  `tpu_mlir` is not part of
 this environment and must not be added to `requirements.txt`.
@@ -48,6 +57,22 @@ The apply host measured 61.67 GiB free disk and ~12.5 GiB available RAM; the HF
 8K preflight requires ~128 GiB and recommends 160 GiB + 32 GiB RAM, so the full
 8K stage is recorded `not_attempted` with the measured reason.  The 256K/1M
 stages are not claimed in M3.
+
+## Distribution environment (M4)
+
+`bmodel-publish` and `bmodel-fetch` are host-only console scripts. They import
+no compiler/device modules; the HF client is imported lazily only for an online
+fetch or an explicit upload. `bmodel-publish` validates and stages locally by
+default, writes deterministic `distribution.json`/`CHECKSUMS.sha256`, and reads
+no token. `bmodel-fetch --from-dir` never calls Hugging Face and verifies a local
+snapshot offline.
+
+The unit suite is network-free, token-free, device-free, and does not read a
+multi-GB artifact. Distribution tests use tiny synthetic fixtures and injected
+fake HF clients. Integration tests for a local fake repo or an operator-gated
+real publish are skipped by default. Actual HF credentials, the destination
+repo, and written license/redistribution approval remain open operator gates;
+M4 performed no upload. See [Distribution](DISTRIBUTION.md).
 
 ## Compiler environment: `--convert`
 
