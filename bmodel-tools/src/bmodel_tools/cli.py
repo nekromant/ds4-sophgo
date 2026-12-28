@@ -67,6 +67,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="context length; default min(max_position_embeddings, 8192)",
     )
     parser.add_argument(
+        "--stages",
+        metavar="CTXS",
+        help=(
+            "staged conversion matrix as comma-separated contexts "
+            "(for example 8192,32768,262144); mutually exclusive with --ctx"
+        ),
+    )
+    parser.add_argument(
+        "--source-quant",
+        choices=("auto", "gptq", "autoround", "gguf", "bf16"),
+        default="auto",
+        help=(
+            "source preference for the pinned exact finetune; auto prefers GPTQ, "
+            "then AutoRound, then GGUF Q4_K_M, then BF16 (default: auto)"
+        ),
+    )
+    parser.add_argument(
         "--chunk",
         type=int,
         help="prefill chunk length; default min(2048, ctx), never raised silently",
@@ -126,6 +143,41 @@ def build_parser() -> argparse.ArgumentParser:
         "--ds4",
         metavar="PATH",
         help="ds4 binary for the compact-GGUF inspect check; also via BMODEL_TOOLS_DS4",
+    )
+    convert_options.add_argument(
+        "--require-stage",
+        type=int,
+        metavar="CTX",
+        help="fail when the requested staged context is not complete",
+    )
+    convert_options.add_argument(
+        "--require-exact-reference",
+        action="store_true",
+        help="fail when a supplied reference context differs from the target ctx",
+    )
+    convert_options.add_argument(
+        "--reference-base-model",
+        action="store_true",
+        help="record that the reference bmodel was built from the base model, not the finetune",
+    )
+    convert_options.add_argument(
+        "--combine-mode",
+        choices=("auto", "stock", "tree"),
+        default="auto",
+        help=(
+            "final-combine strategy: auto (default, bounded-memory when needed), "
+            "stock (model_tool incremental), or tree (balanced tree + file-backed shim)"
+        ),
+    )
+    convert_options.add_argument(
+        "--smoke-layers",
+        action="store_true",
+        help="generate and compile one full + one linear layer before the full matrix",
+    )
+    convert_options.add_argument(
+        "--probe-256k",
+        action="store_true",
+        help="run the single-layer block_kv/block_cache probe at --ctx before the full stage",
     )
     return parser
 
@@ -187,10 +239,48 @@ def _reject_convert_only_options(args: argparse.Namespace, mode: str) -> None:
         rejected.append("--ds4")
     if getattr(args, "numeric_backend", "auto") != "auto":
         rejected.append("--numeric-backend")
+    if getattr(args, "stages", None) is not None:
+        rejected.append("--stages")
+    if getattr(args, "require_stage", None) is not None:
+        rejected.append("--require-stage")
+    if getattr(args, "require_exact_reference", False):
+        rejected.append("--require-exact-reference")
+    if getattr(args, "reference_base_model", False):
+        rejected.append("--reference-base-model")
+    if getattr(args, "smoke_layers", False):
+        rejected.append("--smoke-layers")
+    if getattr(args, "probe_256k", False):
+        rejected.append("--probe-256k")
+    if getattr(args, "combine_mode", "auto") != "auto":
+        rejected.append("--combine-mode")
+    if getattr(args, "source_quant", "auto") != "auto":
+        rejected.append("--source-quant")
     if rejected:
         raise UsageError(
             f"{', '.join(rejected)} only applies to conversion; remove it for --{mode}"
         )
+
+
+def _parse_stages(raw: str | None) -> tuple[int, ...]:
+    if raw is None:
+        return ()
+    values: list[int] = []
+    for item in raw.split(","):
+        token = item.strip()
+        if not token:
+            continue
+        try:
+            value = int(token)
+        except ValueError as exc:
+            raise UsageError(f"--stages entries must be integers, got {token!r}") from exc
+        if value <= 0:
+            raise UsageError(f"--stages entries must be positive, got {value}")
+        values.append(value)
+    if not values:
+        raise UsageError("--stages needs at least one context length")
+    if len(set(values)) != len(values):
+        raise UsageError("--stages entries must be unique")
+    return tuple(values)
 
 
 def _summary(
@@ -219,6 +309,7 @@ def _run_info(args: argparse.Namespace) -> int:
     policy = defaults.resolve_policy(
         model,
         source_slug=defaults.slug_from_source(args.source),
+        source_quant=resolved.quantization,
         **_policy_kwargs(args),
     )
     plan = info.build_net_plan(
@@ -226,12 +317,14 @@ def _run_info(args: argparse.Namespace) -> int:
         ctx=policy.ctx,
         chunk=policy.prefill_chunk,
         history_kv=policy.history_kv,
+        chip=policy.chip,
     )
     estimate = memory.estimate_memory(
         model,
         ctx=policy.ctx,
         chunk=policy.prefill_chunk,
         quant=policy.quant,
+        group_size=policy.quant_group_size,
     )
     print(_summary(resolved, model, policy, plan, estimate))
     return 0
@@ -262,10 +355,13 @@ def _run_convert(args: argparse.Namespace) -> int:
     # Imported lazily so --info/--download never load the compiler module graph.
     from . import convert
 
+    stages = _parse_stages(args.stages)
     plan = convert.create_plan(
         args.source,
         file=args.file,
         revision=args.revision,
+        stages=stages or None,
+        source_quant=args.source_quant,
         **_policy_kwargs(args),
     )
     options = convert.ConversionOptions(
@@ -275,8 +371,37 @@ def _run_convert(args: argparse.Namespace) -> int:
         keep_intermediates=args.keep_intermediates,
         numeric_backend=args.numeric_backend,
         ds4=args.ds4,
+        stages=stages,
+        require_stage=args.require_stage,
+        require_exact_reference=args.require_exact_reference,
+        source_quant=args.source_quant,
+        combine_mode=args.combine_mode,
+        reference_base_model=True if args.reference_base_model else None,
     )
-    result = convert.run_convert(plan, options=options)
+    if args.smoke_layers:
+        report = convert.run_layer_smoke(plan, options=options)
+        print("")
+        print("One-layer smoke complete:")
+        print(
+            f"  full layer {report['full_layer']}: block_kv={report['full_has_block_kv']}"
+        )
+        print(
+            f"  linear layer {report['linear_layer']}: "
+            f"block_kv={report['linear_has_block_kv']} "
+            f"same_addr={report['linear_cache_same_addr']}"
+        )
+        return 0
+    if args.probe_256k:
+        report = convert.probe_256k(plan, options=options)
+        print("")
+        print(f"256K probe: ok={report['ok']} duration={report['duration_s']:.1f}s")
+        if report["reason"]:
+            print(f"  reason: {report['reason']}")
+        return 0 if report["ok"] else 1
+    if len(stages) > 1:
+        result = convert.run_matrix(plan, options=options)
+    else:
+        result = convert.run_convert(plan, options=options)
     print("")
     print("Conversion complete:")
     print(f"  bmodel: {result.bmodel} ({result.bmodel_size} bytes)")
@@ -300,6 +425,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         _reject_plan_input(args.source)
         mode = _selected_mode(args)
         _reject_convert_only_options(args, mode)
+        if args.stages is not None and args.ctx is not None:
+            raise UsageError("--stages and --ctx are mutually exclusive")
         if mode == "info":
             return _run_info(args)
         if mode == "download":

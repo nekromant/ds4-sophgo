@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -75,6 +76,16 @@ class Qwen2Profile:
     num_core: int
     history_kv: bool
     validation: bool
+    source_kind: str = "hf"
+    quant_group_size: int = 64
+    quant_symmetric: bool = False
+    layer_types: tuple[str, ...] = ()
+    moe: dict[str, Any] | None = None
+    linear_attention: dict[str, Any] | None = None
+    mtp: dict[str, Any] | None = None
+    partial_rotary_factor: float = 1.0
+    mrope_section: tuple[int, ...] = ()
+    mask_size: int | None = None
 
     @classmethod
     def from_model_info(
@@ -91,7 +102,42 @@ class Qwen2Profile:
         history_kv: bool = False,
         validation: bool = False,
         rms_norm_eps: float = 1e-6,
+        source_kind: str = "hf",
+        quant_group_size: int | None = None,
+        quant_symmetric: bool | None = None,
+        mtp_weights_present: bool | None = None,
     ) -> Qwen2Profile:
+        from ..info import mask_size_for_chip
+
+        hybrid = bool(getattr(model, "layer_types", ()))
+        group_size = (
+            int(quant_group_size)
+            if quant_group_size is not None
+            else (128 if hybrid else 64)
+        )
+        moe = None
+        if bool(getattr(model, "is_moe", False)):
+            moe = {
+                "num_experts": int(model.num_experts),
+                "num_experts_per_tok": int(model.num_experts_per_tok),
+                "moe_intermediate_size": int(model.moe_intermediate_size),
+                "shared_expert_intermediate_size": int(
+                    model.shared_expert_intermediate_size
+                ),
+            }
+        mtp = None
+        if hybrid:
+            mtp = {
+                "declared": int(getattr(model, "mtp_num_hidden_layers", 0)) >= 1,
+                "num_hidden_layers": int(getattr(model, "mtp_num_hidden_layers", 0)),
+                "weights_present": mtp_weights_present,
+                "deferred": bool(history_kv),
+                "reason": (
+                    "upstream tpu_mlir==1.31 rejects --mtp together with --use_history_kv"
+                    if history_kv
+                    else None
+                ),
+            }
         return cls(
             architecture=model.architecture,
             model_type=model.model_type,
@@ -115,13 +161,43 @@ class Qwen2Profile:
             num_core=num_core,
             history_kv=history_kv,
             validation=validation,
+            source_kind=source_kind,
+            quant_group_size=group_size,
+            quant_symmetric=(
+                bool(quant_symmetric) if quant_symmetric is not None else False
+            ),
+            layer_types=tuple(getattr(model, "layer_types", ()) or ()),
+            moe=moe,
+            linear_attention=(
+                dict(model.linear_attention) if getattr(model, "linear_attention", None) else None
+            ),
+            mtp=mtp,
+            partial_rotary_factor=float(getattr(model, "partial_rotary_factor", 1.0)),
+            mrope_section=tuple(getattr(model, "mrope_section", ()) or ()),
+            mask_size=mask_size_for_chip(chip) if hybrid else None,
+        )
+
+    @property
+    def is_hybrid(self) -> bool:
+        return bool(self.layer_types)
+
+    def layer_type(self, index: int) -> str:
+        if not self.layer_types:
+            return "full_attention"
+        return self.layer_types[index]
+
+    def full_attention_layers(self) -> tuple[int, ...]:
+        return tuple(
+            index
+            for index in range(self.n_layers)
+            if self.layer_type(index) == "full_attention"
         )
 
     def matches_pinned_target(self) -> bool:
         return all(getattr(self, key) == value for key, value in PINNED_DIMENSIONS.items())
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "architecture": self.architecture,
             "model_type": self.model_type,
             "n_layers": self.n_layers,
@@ -145,6 +221,29 @@ class Qwen2Profile:
             "history_kv": self.history_kv,
             "validation": self.validation,
         }
+        if self.is_hybrid or self.source_kind != "hf" or self.quant_group_size != 64:
+            payload.update(
+                {
+                    "source_kind": self.source_kind,
+                    "quant_group_size": self.quant_group_size,
+                    "quant_symmetric": self.quant_symmetric,
+                }
+            )
+        if self.layer_types:
+            payload["layer_types"] = list(self.layer_types)
+        if self.moe is not None:
+            payload["moe"] = dict(self.moe)
+        if self.linear_attention is not None:
+            payload["linear_attention"] = dict(self.linear_attention)
+        if self.mtp is not None:
+            payload["mtp"] = dict(self.mtp)
+        if self.mask_size is not None:
+            payload["mask_size"] = self.mask_size
+        if self.partial_rotary_factor != 1.0:
+            payload["partial_rotary_factor"] = self.partial_rotary_factor
+        if self.mrope_section:
+            payload["mrope_section"] = list(self.mrope_section)
+        return payload
 
 
 def classify_net(name: str) -> str | None:
@@ -156,12 +255,43 @@ def classify_net(name: str) -> str | None:
         return ROLE_LM_HEAD
     if name in (GREEDY_HEAD, SAMPLE_HEAD, "penalty_sample_head"):
         return ROLE_SAMPLE_HEAD
-    if name.startswith("block_kv_"):
+    if re.fullmatch(r"block_kv_\d+", name):
         return ROLE_PREFILL_HISTORY_BLOCK
-    if name.startswith("block_cache_"):
+    if re.fullmatch(r"block_cache_\d+", name):
         return ROLE_DECODE_BLOCK
-    if name.startswith("block_"):
+    if re.fullmatch(r"block_\d+", name):
         return ROLE_PREFILL_BLOCK
+    # MTP verification nets and staged decode-chunk variants are reference-only
+    # for M2; they are recorded rather than planned or failed.
+    return None
+
+
+LINEAR_STATE_INPUTS = ("conv_state", "conv_states", "recurrent_state", "recurrent_states")
+FULL_STATE_INPUTS = ("history_k", "history_v", "attention_mask")
+
+
+def infer_layer_type(net: Any) -> str | None:
+    """Infer full vs linear attention from a net's state inputs.
+
+    ``block_kv`` is full-attention only.  A ``block``/``block_cache`` with
+    conv/recurrent state is linear; one with history K/V or an attention mask is
+    full.
+    """
+
+    names = {tensor.name for tensor in getattr(net, "inputs", ())}
+    if str(getattr(net, "name", "")).startswith("block_kv_"):
+        return "full_attention"
+    if names & set(LINEAR_STATE_INPUTS):
+        return "linear_attention"
+    if names & set(FULL_STATE_INPUTS):
+        return "full_attention"
+    return None
+
+
+def classify_net_signature(net: Any) -> str | None:
+    role = classify_net(str(getattr(net, "name", "")))
+    if role is not None:
+        return role
     return None
 
 
@@ -193,6 +323,9 @@ class ReferenceProfile:
     weight_mem_bytes: int | None = None
     format: str = "info"
     degraded: bool = False
+    context: int | None = None
+    layer_types: tuple[str, ...] = ()
+    base_model: bool | None = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -216,7 +349,48 @@ class ReferenceProfile:
             "addr_modes": dict(self.addr_modes),
             "device_mem_bytes": self.device_mem_bytes,
             "weight_mem_bytes": self.weight_mem_bytes,
+            "context": self.context,
+            "layer_types": list(self.layer_types),
+            "base_model": self.base_model,
         }
+
+
+def _reference_context(inspection: BmodelInspection) -> int | None:
+    contexts: list[int] = []
+    for net in inspection.nets:
+        for tensor in net.inputs:
+            if tensor.name == "history_k" and len(tensor.shape) == 4:
+                contexts.append(int(tensor.shape[1]))
+            if tensor.name == "attention_mask" and len(tensor.shape) == 4:
+                contexts.append(max(0, int(tensor.shape[3]) - 1))
+    positive = [value for value in contexts if value > 0]
+    return max(positive) if positive else None
+
+
+def _reference_layer_types(inspection: BmodelInspection) -> tuple[str, ...]:
+    inferred: dict[int, str] = {}
+    for net in inspection.nets:
+        name = str(net.name)
+        match = None
+        for prefix in ("block_cache_", "block_kv_", "block_"):
+            if name.startswith(prefix):
+                suffix = name[len(prefix) :]
+                if suffix.isdigit():
+                    match = (prefix, int(suffix))
+                    break
+        if match is None:
+            continue
+        prefix, index = match
+        if prefix == "block_kv_":
+            inferred[index] = "full_attention"
+            continue
+        layer_type = infer_layer_type(net)
+        if layer_type is not None and index not in inferred:
+            inferred[index] = layer_type
+    if not inferred:
+        return ()
+    count = max(inferred) + 1
+    return tuple(inferred.get(index, "full_attention") for index in range(count))
 
 
 def profile_from_inspection(
@@ -292,6 +466,7 @@ def profile_from_inspection(
         num_core=1,
         history_kv=resolved_history,
         validation=False,
+        layer_types=_reference_layer_types(inspection),
     )
 
 
@@ -301,6 +476,7 @@ def build_reference_profile(
     vocab_size: int,
     sha256: str | None = None,
     size: int | None = None,
+    base_model: bool | None = None,
 ) -> ReferenceProfile:
     lm_head = inspection.by_name.get(LM_HEAD)
     mode = _lm_head_mode(lm_head, vocab_size) if lm_head is not None else LM_HEAD_UNKNOWN
@@ -333,6 +509,9 @@ def build_reference_profile(
         weight_mem_bytes=inspection.weight_mem_bytes,
         format=inspection.format,
         degraded=inspection.format != "print",
+        context=_reference_context(inspection),
+        layer_types=_reference_layer_types(inspection),
+        base_model=base_model,
     )
 
 
@@ -353,6 +532,31 @@ class DeployRecipe:
     def uses_topk_head(self) -> bool:
         return self.lm_head_mode != LM_HEAD_LOGITS
 
+    def layer_type(self, layer: int) -> str:
+        if not self.profile.layer_types:
+            return "full_attention"
+        return self.profile.layer_types[layer]
+
+    def layer_nets(self, layer: int) -> list[str]:
+        """Nets for one layer; ``block_kv`` is full-attention only."""
+
+        names = [f"block_{layer}"]
+        if self.layer_type(layer) == "full_attention":
+            if self.profile.history_kv:
+                names.append(f"block_kv_{layer}")
+            names.append(f"block_cache_{layer}")
+        else:
+            names.append(f"block_cache_{layer}")
+        return names
+
+    def is_linear_cache(self, net: str) -> bool:
+        if not net.startswith("block_cache_"):
+            return False
+        suffix = net[len("block_cache_") :]
+        if not suffix.isdigit():
+            return False
+        return self.layer_type(int(suffix)) == "linear_attention"
+
     def net_names(self) -> list[str]:
         names = [EMBEDDING, EMBEDDING_CACHE]
         if self.uses_topk_head:
@@ -360,10 +564,7 @@ class DeployRecipe:
         else:
             names.extend([LM_HEAD, GREEDY_HEAD, SAMPLE_HEAD])
         for layer in range(self.profile.n_layers):
-            names.append(f"block_{layer}")
-            names.append(f"block_cache_{layer}")
-            if self.profile.history_kv:
-                names.append(f"block_kv_{layer}")
+            names.extend(self.layer_nets(layer))
         return names
 
     def to_dict(self) -> dict[str, Any]:
@@ -426,6 +627,11 @@ def choose_recipe(
         if dynamic
         else "chunk == ctx and reference has no dynamic net; static prefill"
     )
+    if profile.is_hybrid and profile.history_kv:
+        dynamic = True
+        evidence["dynamic"] = (
+            "upstream llm_convert forces dynamic when history KV is enabled"
+        )
     if reference is not None and reference.dynamic:
         dynamic = True
         evidence["dynamic"] = "reference inspection marks at least one net dynamic"

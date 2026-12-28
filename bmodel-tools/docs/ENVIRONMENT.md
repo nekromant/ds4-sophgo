@@ -194,3 +194,96 @@ The host suite is network-free and device-free: compiler tests use fake
 
 Make targets: `install`, `install-dev`, `install-tpu`, `test`, `lint`, `info`,
 `convert`, `reference`, `docker-build`, `clean`.
+
+## Qwen3.6 compiler environment (M2)
+
+The M2 route reuses the M1 compiler image (`sophgo/tpuc_dev:latest`, Python
+3.10.12) with `tpu_mlir==1.31`, `torch==2.11.0+cpu`, `psutil`, and
+`safetensors`.  Host `--info`/`--download` stay on the host Python and never
+import the compiler.
+
+Required inputs (environment-gated; each integration test skips with a named
+reason when one is missing):
+
+- the exact-finetune pre-quantized source (GPTQ-Int4 preferred) mounted at
+  `BMODEL_TOOLS_SOURCE_DIR`;
+- an optional public `cv84x6` reference bmodel at
+  `BMODEL_TOOLS_REFERENCE_BMODEL` (2048 or 131072 context, base-model build);
+- the staged matrix override `BMODEL_TOOLS_STAGE_CTXS`;
+- an existing token runner via `BMODEL_TOOLS_NUMERIC_COMMAND` and
+  `BMODEL_TOOLS_NUMERIC_TARGET` for token smoke; KLD needs a logits path and is
+  otherwise `skipped`;
+- the ds4 binary via `BMODEL_TOOLS_DS4` and the compact GGUF via
+  `BMODEL_TOOLS_TOKENIZER_GGUF` for the metadata inspect check.
+
+Budget caps: `BMODEL_TOOLS_MIN_FREE_DISK_GB`, `BMODEL_TOOLS_STAGE_TIME_LIMIT_S`,
+`BMODEL_TOOLS_MAX_HOST_RSS_GB`.  `BMODEL_TOOLS_DELETE_SOURCE_AFTER_LAYERS=1`
+hashes every source shard into the manifest, then deletes the weight shards after
+the last layer is compiled and before the incremental final combine; it trades
+resumability for the final-combine disk peak and is never the default.  `BMODEL_TOOLS_TWO_LEVEL_COMBINE=0` falls back to
+the one-shot combine when `model_tool --combine` cannot take a combined input.
+
+Docker usage follows M1 (`/models` mounts, `HF_HOME`); the image build performs
+no model download, compiler run, or hardware probe.
+
+### Measured M2 environment limits
+
+On the integration host the 22.7 GB GPTQ source left about 69 GiB free.  The
+pinned `model_tool --combine` crashed with `SIGFPE` (exit 136) when given an
+already-combined bmodel, so the two-level combine is opt-in and an acceptance
+probe runs before any per-net bmodel is deleted.  The fallback one-shot combine
+needs the per-net `block`/`block_kv`/`block_cache` variants plus the final
+artifact (about 84 GiB at 8K, measured by `stage_preflight()`), which did not
+fit.  The 8K stage was recorded `failed` before compile and 32K/256K
+`not_attempted`; no bmodel or numeric result was fabricated.  See
+`openspec/changes/add-bmodel-qwen36-moe/integration-report.md`.
+
+### `tpuc-opt` wrapper requirement
+
+Upstream `save_mlir_module()` runs `tpuc-opt --shape-infer` from `PATH`.  The
+`sophgo/tpuc_dev:latest` image provides `/usr/local/bin/tpuc-opt`, a small
+wrapper that initializes the simulated NPU (`--init`/`--deinit`) before invoking
+the real binary.  Calling the raw
+`tpu_mlir/bin/tpuc-opt` directly can segfault during shape inference even for a
+trivial module.  Use the documented image (or ensure the wrapper is first on
+`PATH`); the M1 pip-only image used in one probe resolved the raw binary and
+produced a false `shape-infer failed` for a valid Qwen3.6 block MLIR.
+
+### Final-combine memory (measured)
+
+`model_tool --combine` is not streaming: it holds the accumulator, the next
+input, and the output in host memory.  On the ~30 GiB integration host (no swap)
+the incremental fold was killed by the kernel with exit code -9 (SIGKILL/OOM)
+when the accumulator reached 7.92 GB.  A ~20 GiB final bmodel therefore needs a
+low-memory/streaming combine or a host with substantially more RAM; this is the
+recorded M2 acceptance blocker.  Disk was sufficient after the per-layer
+combine cleanup and `BMODEL_TOOLS_DELETE_SOURCE_AFTER_LAYERS=1`.
+
+The normal conversion path selects the strategy automatically:
+
+```bash
+python -m bmodel_tools /models/Qwen3.6-35B-A3B-GPTQ-Int4 \
+  --out ./out/qwen36-8k --ctx 8192 --chunk 2048 --combine-mode auto
+```
+
+`auto` chooses `tree` when `2.2 x estimated_final_size` exceeds 75% of
+available host RAM (or when stock has already OOM-killed).  The shim is built
+under `<out>/native` with `native/build.sh` (`g++` required).  `--combine-mode
+stock` and `--combine-mode tree` force a path.
+
+Recovery path (no tpu-mlir rebuild):
+
+```bash
+native/build.sh
+python scripts/combine_tree.py \
+  --model-tool /usr/local/lib/python3.10/dist-packages/tpu_mlir/bin/model_tool \
+  --accum out/.../.model.accumN.bmodel --layers-dir out/.../layers \
+  --start-layer N+1 --output out/.../model.bmodel \
+  --work-dir out/.../tree --preserve-dir out/.../layers-preserved \
+  --shim out/native/libfile_backed_malloc.so --tmp-dir out/combine-tmp \
+  --threshold 1048576
+```
+
+The shim intercepts only large allocations; it is built with `build.sh` and
+does not replace or link against the compiler.  Set `FILE_BACKED_MALLOC_DIR` to
+a disk with room for the output; the temp files are unlinked immediately.

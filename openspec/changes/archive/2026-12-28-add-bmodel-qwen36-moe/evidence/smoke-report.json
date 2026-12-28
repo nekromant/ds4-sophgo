@@ -1,0 +1,516 @@
+{
+  "forbidden_calls": [],
+  "full_has_block_kv": true,
+  "full_layer": 3,
+  "layers": {
+    "0": {
+      "argv": {
+        "block_0": [
+          "/usr/local/lib/python3.10/dist-packages/tpu_mlir/python/tools/model_deploy.py",
+          "--mlir",
+          "block_0.mlir",
+          "--chip",
+          "cv84x6",
+          "--model",
+          "block_0.bmodel",
+          "--addr_mode",
+          "basic",
+          "--num_core",
+          "4",
+          "--quantize",
+          "w4bf16",
+          "--q_group_size",
+          "128",
+          "--quant_input",
+          "--quant_output",
+          "--q_symmetric",
+          "--skip_validation",
+          "--high_precision",
+          "--disable_gdma_check",
+          "--dynamic"
+        ],
+        "block_cache_0": [
+          "/usr/local/lib/python3.10/dist-packages/tpu_mlir/python/tools/model_deploy.py",
+          "--mlir",
+          "block_cache_0.mlir",
+          "--chip",
+          "cv84x6",
+          "--model",
+          "block_cache_0.bmodel",
+          "--addr_mode",
+          "io_alone",
+          "--num_core",
+          "4",
+          "--quantize",
+          "w4bf16",
+          "--q_group_size",
+          "128",
+          "--quant_input",
+          "--quant_output",
+          "--q_symmetric",
+          "--skip_validation",
+          "--high_precision",
+          "--disable_gdma_check",
+          "--same_addr",
+          "0:0,1:1"
+        ]
+      },
+      "combine": {
+        "bytes": 499859456,
+        "nets": [
+          "block_0",
+          "block_cache_0"
+        ],
+        "ok": true,
+        "per_net_total_bytes": 999550976,
+        "ratio_to_per_net_sum": 0.5000840057205846
+      },
+      "nets": [
+        "block_0",
+        "block_cache_0"
+      ],
+      "per_net_sizes": {
+        "block_0": 499724288,
+        "block_cache_0": 499826688
+      },
+      "signatures": {
+        "block_0": [
+          {
+            "addr_mode": "basic",
+            "dynamic": true,
+            "inputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "input_states",
+                "shape": [
+                  1,
+                  2048,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "recurrent_states",
+                "shape": [
+                  1,
+                  32,
+                  128,
+                  128
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "conv_states",
+                "shape": [
+                  1,
+                  8192,
+                  4
+                ]
+              }
+            ],
+            "name": "block_0",
+            "outputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "output_states",
+                "shape": [
+                  1,
+                  2048,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "conv_states",
+                "shape": [
+                  1,
+                  8192,
+                  4
+                ]
+              }
+            ]
+          }
+        ],
+        "block_cache_0": [
+          {
+            "addr_mode": "io_alone",
+            "dynamic": false,
+            "inputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "input_states",
+                "shape": [
+                  1,
+                  1,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "conv_state",
+                "shape": [
+                  1,
+                  8192,
+                  4
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "recurrent_state",
+                "shape": [
+                  1,
+                  32,
+                  128,
+                  128
+                ]
+              }
+            ],
+            "name": "block_cache_0",
+            "outputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "output_states",
+                "shape": [
+                  1,
+                  1,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "model.language_model.layers.0.linear_attn.conv1d.concat",
+                "shape": [
+                  1,
+                  8192,
+                  4
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "3": {
+      "argv": {
+        "block_3": [
+          "/usr/local/lib/python3.10/dist-packages/tpu_mlir/python/tools/model_deploy.py",
+          "--mlir",
+          "block_3.mlir",
+          "--chip",
+          "cv84x6",
+          "--model",
+          "block_3.bmodel",
+          "--addr_mode",
+          "basic",
+          "--num_core",
+          "4",
+          "--quantize",
+          "w4bf16",
+          "--q_group_size",
+          "128",
+          "--quant_input",
+          "--quant_output",
+          "--q_symmetric",
+          "--skip_validation",
+          "--high_precision",
+          "--disable_gdma_check",
+          "--dynamic"
+        ],
+        "block_cache_3": [
+          "/usr/local/lib/python3.10/dist-packages/tpu_mlir/python/tools/model_deploy.py",
+          "--mlir",
+          "block_cache_3.mlir",
+          "--chip",
+          "cv84x6",
+          "--model",
+          "block_cache_3.bmodel",
+          "--addr_mode",
+          "io_alone",
+          "--num_core",
+          "4",
+          "--quantize",
+          "w4bf16",
+          "--q_group_size",
+          "128",
+          "--quant_input",
+          "--quant_output",
+          "--q_symmetric",
+          "--skip_validation",
+          "--high_precision",
+          "--disable_gdma_check"
+        ],
+        "block_kv_3": [
+          "/usr/local/lib/python3.10/dist-packages/tpu_mlir/python/tools/model_deploy.py",
+          "--mlir",
+          "block_kv_3.mlir",
+          "--chip",
+          "cv84x6",
+          "--model",
+          "block_kv_3.bmodel",
+          "--addr_mode",
+          "basic",
+          "--num_core",
+          "4",
+          "--quantize",
+          "w4bf16",
+          "--q_group_size",
+          "128",
+          "--quant_input",
+          "--quant_output",
+          "--q_symmetric",
+          "--skip_validation",
+          "--high_precision",
+          "--disable_gdma_check",
+          "--dynamic"
+        ]
+      },
+      "combine": {
+        "bytes": 488128512,
+        "nets": [
+          "block_3",
+          "block_kv_3",
+          "block_cache_3"
+        ],
+        "ok": true,
+        "per_net_total_bytes": 1463865344,
+        "ratio_to_per_net_sum": 0.3334517850297575
+      },
+      "nets": [
+        "block_3",
+        "block_kv_3",
+        "block_cache_3"
+      ],
+      "per_net_sizes": {
+        "block_3": 487903232,
+        "block_cache_3": 488058880,
+        "block_kv_3": 487903232
+      },
+      "signatures": {
+        "block_3": [
+          {
+            "addr_mode": "basic",
+            "dynamic": true,
+            "inputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "input_states",
+                "shape": [
+                  1,
+                  2048,
+                  2048
+                ]
+              },
+              {
+                "dtype": "int32",
+                "name": "position_ids",
+                "shape": [
+                  3,
+                  2048
+                ]
+              }
+            ],
+            "name": "block_3",
+            "outputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "output_states",
+                "shape": [
+                  1,
+                  2048,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "k_cache",
+                "shape": [
+                  1,
+                  2048,
+                  2,
+                  256
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "v_cache",
+                "shape": [
+                  1,
+                  2048,
+                  2,
+                  256
+                ]
+              }
+            ]
+          }
+        ],
+        "block_cache_3": [
+          {
+            "addr_mode": "io_alone",
+            "dynamic": false,
+            "inputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "input_states",
+                "shape": [
+                  1,
+                  1,
+                  2048
+                ]
+              },
+              {
+                "dtype": "int32",
+                "name": "position_ids",
+                "shape": [
+                  3,
+                  1
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "attention_mask",
+                "shape": [
+                  1,
+                  1,
+                  1,
+                  8193
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "history_k",
+                "shape": [
+                  1,
+                  8192,
+                  2,
+                  256
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "history_v",
+                "shape": [
+                  1,
+                  8192,
+                  2,
+                  256
+                ]
+              }
+            ],
+            "name": "block_cache_3",
+            "outputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "output_states",
+                "shape": [
+                  1,
+                  1,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "k_cache",
+                "shape": [
+                  1,
+                  1,
+                  2,
+                  256
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "v_cache",
+                "shape": [
+                  1,
+                  1,
+                  2,
+                  256
+                ]
+              }
+            ]
+          }
+        ],
+        "block_kv_3": [
+          {
+            "addr_mode": "basic",
+            "dynamic": true,
+            "inputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "input_states",
+                "shape": [
+                  1,
+                  2048,
+                  2048
+                ]
+              },
+              {
+                "dtype": "int32",
+                "name": "position_ids",
+                "shape": [
+                  3,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "history_k",
+                "shape": [
+                  1,
+                  8192,
+                  2,
+                  256
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "history_v",
+                "shape": [
+                  1,
+                  8192,
+                  2,
+                  256
+                ]
+              }
+            ],
+            "name": "block_kv_3",
+            "outputs": [
+              {
+                "dtype": "bfloat16",
+                "name": "output_states",
+                "shape": [
+                  1,
+                  2048,
+                  2048
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "k_cache",
+                "shape": [
+                  1,
+                  2048,
+                  2,
+                  256
+                ]
+              },
+              {
+                "dtype": "bfloat16",
+                "name": "v_cache",
+                "shape": [
+                  1,
+                  2048,
+                  2,
+                  256
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "linear_cache_same_addr": true,
+  "linear_has_block_kv": false,
+  "linear_layer": 0
+}

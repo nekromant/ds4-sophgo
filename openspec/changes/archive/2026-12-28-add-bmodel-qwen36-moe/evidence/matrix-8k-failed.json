@@ -1,0 +1,15 @@
+{
+  "stages": {
+    "8192": {
+      "reason": "model_tool --combine failed with exit code -9; see /workspace/bmodel-tools/out/qwen36-8k/logs/model_tool_combine.log\n",
+      "status": "failed"
+    }
+  },
+  "target": {
+    "chip": "cv84x6",
+    "quant": "w4bf16",
+    "quant_group_size": 128,
+    "quant_symmetric": true,
+    "source": "/workspace/bmodel-tools/out/qwen36-source"
+  }
+}

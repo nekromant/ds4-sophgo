@@ -134,3 +134,79 @@ Available memory comes from `psutil.virtual_memory().available` when available
 and from `os.sysconf("SC_AVPHYS_PAGES") × SC_PAGE_SIZE` otherwise.  `psutil` is a
 hard dependency only in the compiler environment, where `tpu_mlir` imports it.
 An explicit `--workers` skips this reduction but is still validated as positive.
+
+## Qwen3.6 hybrid MoE accounting (M2)
+
+The hybrid estimate separates the two state families:
+
+- **Routed experts**: `40 layers × 3 × 2048 × 512 × 256` parameters at int4,
+  about 16.1 GB packed plus group scales.
+- **Non-expert weights**: gated full attention, linear-attention projections and
+  conv, shared expert, and router, plus bf16 embedding/lm_head and norms; about
+  19.0–19.5 GB as a combined int4/bf16 estimate.
+- **Full-attention KV**: `2 × n_kv_heads × head_dim × 2` bytes per token per
+  layer, for the 10 full layers only: 160 MiB at 8K, 640 MiB at 32K, 5 GiB at
+  256K.
+- **Linear state**: 30 layers × (recurrent `32×128×128` + conv `8192×4`) × 4
+  bytes (F32 MLIR state) = 63.75 MiB, independent of `ctx`.
+- **Prefill activation** at `chunk=2048` includes the top-8 routed-expert and
+  shared-expert activations; **decode workspace** is per-layer fixed plus the
+  logits row.
+
+| Item | 8K | 32K | 256K |
+|---|---|---|---|
+| estimated weights | ~19.3 GB | same | same |
+| full-attention KV | 160 MiB | 640 MiB | 5 GiB |
+| linear-attention state | 63.75 MiB | same | same |
+| estimated total | ~19.5 GB | ~19.9 GB | ~24.4 GB |
+| device budget check | cv84x6 32 GiB | ok | ok |
+| bm1684x 16 GiB | rejected | rejected | rejected |
+
+`preflight_device_budget()` rejects a 35B request on `bm1684x` before compile
+with a message naming `cv84x6` or a lower context.  `stage_preflight()` checks
+free disk (`BMODEL_TOOLS_MIN_FREE_DISK_GB`), host memory
+(`BMODEL_TOOLS_MAX_HOST_RSS_GB`), and the device budget before each stage;
+`BMODEL_TOOLS_STAGE_TIME_LIMIT_S` caps the 256K single-layer probe.  A stage that
+does not fit is recorded as `not_attempted`/`failed` and never claimed.
+
+The two-level combine keeps the peak near one layer's variants plus the growing
+final artifact instead of the sum of `block`/`block_kv`/`block_cache` for all 40
+layers.  The final combine still needs the layer bmodels plus the output; if the
+free disk cannot hold both, the stage stops and the previous stage is preserved.
+
+### Measured per-layer combine (M2 smoke)
+
+The real one-layer smoke on the installed wheel produced:
+
+| Layer | Per-net bmodels | Combined | Ratio |
+|---|---|---|---|
+| full `block_3`/`block_kv_3`/`block_cache_3` | 3 × ~487.9 MB | 488.1 MB | 0.333 |
+| linear `block_0`/`block_cache_0` | 2 × ~499.8 MB | 499.9 MB | 0.500 |
+
+`model_tool --combine` deduplicates the shared layer weights when given distinct
+per-net bmodels.  The final two-level combine is an **incremental fold**: the
+accumulator (top + folded layers) is combined with the next distinct layer
+bmodel and the consumed input is deleted.  This keeps the peak near the source
+plus the layer set plus one accumulator instead of the sum of every input plus
+the final output.  A failing fold leaves the previous accumulator intact, and an
+acceptance probe runs before any per-net bmodel is deleted.  If the source is
+on the same filesystem, `BMODEL_TOOLS_DELETE_SOURCE_AFTER_LAYERS=1` hashes the
+source shards into the manifest and then deletes them before the fold; the
+final fold then needs the accumulator plus the output instead of source plus
+inputs plus output.
+
+### Final-combine RAM bound
+
+Disk is not the only combine bound.  `model_tool --combine` keeps the
+accumulator, the next input, and the output resident; the measured integration
+host (~30 GiB RAM, no swap) OOM-killed the fold at an 7.92 GB accumulator
+(exit -9).  Plan for roughly twice the accumulator size in free host RAM, or
+use a streaming/low-memory combine.  Per-layer combine cleanup keeps the disk
+peak low but does not change this memory bound.
+
+The M2 recovery combines in a balanced tree (one level of inputs plus outputs)
+under the file-backed allocator shim.  Measured: a 7.92 GB accumulator + 0.5 GB
+layer combined into 8.42 GB in 299 s with a peak RSS of 11.6 GB; the final
+21.65 GB artifact was produced with the same shim.  The shim's temp files are
+unlinked immediately, so the disk peak is inputs + file-backed output + final
+output.

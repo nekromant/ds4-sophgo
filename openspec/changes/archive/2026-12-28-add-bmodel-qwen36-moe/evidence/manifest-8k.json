@@ -1,0 +1,6182 @@
+{
+  "artifacts": {
+    "bmodel": "model.bmodel",
+    "comparison": "comparison.json",
+    "config_dir": "config/",
+    "model_tool_info": "logs/model_tool_info.txt",
+    "state": "state.json",
+    "tokenizer_gguf": "tokenizer.gguf"
+  },
+  "comparison": {
+    "capacity_checked": false,
+    "ds4_inspect": "rejected",
+    "ds4_metadata_mode_required": true,
+    "numeric_backend": "none",
+    "numeric_smoke": "skipped",
+    "reference": null,
+    "reference_scope": "none",
+    "report_path": "comparison.json",
+    "status": "disabled",
+    "structural": "skipped"
+  },
+  "compile": {
+    "addr_mode": {
+      "cache": "io_alone",
+      "common": "basic",
+      "head": "basic"
+    },
+    "binaries": {
+      "model_deploy.py": "/usr/local/lib/python3.10/dist-packages/tpu_mlir/python/tools/model_deploy.py",
+      "model_tool": "/usr/local/lib/python3.10/dist-packages/tpu_mlir/bin/model_tool"
+    },
+    "bmodel_size_consistent": true,
+    "combine_elapsed_s": 2208.014,
+    "combine_method": "balanced tree of model_tool --combine calls under the file-backed allocator shim",
+    "combine_mode": "two_level_tree",
+    "combine_peak_rss_bytes": 10190311424,
+    "combine_strategy": {
+      "available_ram_bytes": null,
+      "estimated_bytes": 21653549056,
+      "free_disk_bytes": null,
+      "mode": "tree",
+      "reason": "stock model_tool --combine was OOM-killed on this host; used the bounded-memory recovery tree",
+      "requested": "tree (recovery)"
+    },
+    "combined_bmodel_bytes": 21653549056,
+    "disable_layer_group": false,
+    "dynamic": true,
+    "finished_at": "2026-12-28T02:55:38+00:00",
+    "flags": [
+      "--high_precision",
+      "--dynamic"
+    ],
+    "lm_head_mode": "modern_topk",
+    "per_net_bmodel_bytes": {
+      "block_0": 499724288,
+      "block_1": 499724288,
+      "block_10": 499724288,
+      "block_11": 487903232,
+      "block_12": 499724288,
+      "block_13": 499724288,
+      "block_14": 499724288,
+      "block_15": 487903232,
+      "block_16": 499724288,
+      "block_17": 499724288,
+      "block_18": 499724288,
+      "block_19": 487903232,
+      "block_2": 499724288,
+      "block_20": 499724288,
+      "block_21": 499724288,
+      "block_22": 499724288,
+      "block_23": 487903232,
+      "block_24": 499724288,
+      "block_25": 499724288,
+      "block_26": 499724288,
+      "block_27": 487903232,
+      "block_28": 499724288,
+      "block_29": 499724288,
+      "block_3": 487903232,
+      "block_30": 499724288,
+      "block_31": 487903232,
+      "block_32": 499724288,
+      "block_33": 499724288,
+      "block_34": 499724288,
+      "block_35": 487903232,
+      "block_36": 499724288,
+      "block_37": 499724288,
+      "block_38": 499724288,
+      "block_39": 487907328,
+      "block_4": 499724288,
+      "block_5": 499724288,
+      "block_6": 499724288,
+      "block_7": 487903232,
+      "block_8": 499724288,
+      "block_9": 499724288,
+      "block_cache_0": 499826688,
+      "block_cache_1": 499826688,
+      "block_cache_10": 499826688,
+      "block_cache_11": 488058880,
+      "block_cache_12": 499826688,
+      "block_cache_13": 499826688,
+      "block_cache_14": 499826688,
+      "block_cache_15": 488058880,
+      "block_cache_16": 499826688,
+      "block_cache_17": 499826688,
+      "block_cache_18": 499826688,
+      "block_cache_19": 488058880,
+      "block_cache_2": 499826688,
+      "block_cache_20": 499826688,
+      "block_cache_21": 499826688,
+      "block_cache_22": 499826688,
+      "block_cache_23": 488058880,
+      "block_cache_24": 499826688,
+      "block_cache_25": 499826688,
+      "block_cache_26": 499826688,
+      "block_cache_27": 488058880,
+      "block_cache_28": 499826688,
+      "block_cache_29": 499826688,
+      "block_cache_3": 488058880,
+      "block_cache_30": 499826688,
+      "block_cache_31": 488058880,
+      "block_cache_32": 499826688,
+      "block_cache_33": 499826688,
+      "block_cache_34": 499826688,
+      "block_cache_35": 488058880,
+      "block_cache_36": 499826688,
+      "block_cache_37": 499826688,
+      "block_cache_38": 499826688,
+      "block_cache_39": 488062976,
+      "block_cache_4": 499826688,
+      "block_cache_5": 499826688,
+      "block_cache_6": 499826688,
+      "block_cache_7": 488058880,
+      "block_cache_8": 499826688,
+      "block_cache_9": 499826688,
+      "block_kv_11": 487903232,
+      "block_kv_15": 487903232,
+      "block_kv_19": 487903232,
+      "block_kv_23": 487903232,
+      "block_kv_27": 487903232,
+      "block_kv_3": 487903232,
+      "block_kv_31": 487903232,
+      "block_kv_35": 487903232,
+      "block_kv_39": 487907328,
+      "block_kv_7": 487903232,
+      "embedding": 1023623168,
+      "embedding_cache": 1023610880,
+      "lm_head": 1023795200
+    },
+    "plan_self_check": "pass",
+    "plan_self_check_issues": [],
+    "python": "3.10.12",
+    "shim_used": true,
+    "source_deleted_after_layers": true,
+    "started_at": "2026-12-28T03:54:00+00:00",
+    "tpu_mlir": "v1.31-20261130",
+    "workers": 1
+  },
+  "kv": {
+    "bytes_per_token_per_layer": 2048,
+    "combined_total_bytes": 234618880,
+    "ctx": 8192,
+    "dtype": "bf16",
+    "full_attention_layers": 10,
+    "full_kv_bytes": 167772160,
+    "head_dim": 256,
+    "layout": "hybrid_full_kv_and_linear_state",
+    "linear_attention_layers": 30,
+    "linear_state_bytes": 66846720,
+    "n_kv_heads": 2,
+    "n_layers": 10,
+    "total_bytes": 167772160
+  },
+  "manifest_version": 1,
+  "model": {
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "head_dim": 256,
+    "hidden_size": 2048,
+    "intermediate_size": 512,
+    "layer_types": [
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention",
+      "linear_attention",
+      "linear_attention",
+      "linear_attention",
+      "full_attention"
+    ],
+    "linear_attention": {
+      "conv_kernel_dim": 4,
+      "key_head_dim": 128,
+      "num_key_heads": 16,
+      "num_value_heads": 32,
+      "value_head_dim": 128
+    },
+    "max_position_embeddings": 262144,
+    "model_type": "qwen3_5_moe",
+    "moe": {
+      "moe_intermediate_size": 512,
+      "num_experts": 256,
+      "num_experts_per_tok": 8,
+      "shared_expert_intermediate_size": 512
+    },
+    "mtp": {
+      "declared": true,
+      "deferred": true,
+      "num_hidden_layers": 1,
+      "reason": "upstream tpu_mlir==1.31 rejects --mtp together with --use_history_kv",
+      "weights_present": false
+    },
+    "n_heads": 16,
+    "n_kv_heads": 2,
+    "n_layers": 40,
+    "rope_scaling": null,
+    "rope_theta": 10000000.0,
+    "tie_word_embeddings": false,
+    "vocab_size": 248320
+  },
+  "nets": [
+    {
+      "bmodel_bytes": 1023623168,
+      "bmodel_sha256": "sha256:181a418931baac2c201f48fa0529c6de6b513c4e13894a628b8a2860a519796e",
+      "inputs": [
+        {
+          "dtype": "int32",
+          "name": "input_ids",
+          "shape": [
+            1,
+            2048
+          ]
+        }
+      ],
+      "name": "embedding",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "embedding",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        }
+      ],
+      "role": "prefill_embedding",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 1023610880,
+      "bmodel_sha256": "sha256:da6f1ff783194d29e68eedd5b9f4f142ed73c4afe0440966446ec78d33bf5b19",
+      "inputs": [
+        {
+          "dtype": "int32",
+          "name": "input_ids",
+          "shape": [
+            1,
+            1
+          ]
+        }
+      ],
+      "name": "embedding_cache",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "embedding_cache",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        }
+      ],
+      "role": "decode_embedding",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 1023795200,
+      "bmodel_sha256": "sha256:8c728dff880efa3418b931d30c9a84f9fe0475a9567952c75339b70c73daeb33",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "hidden_states",
+          "shape": [
+            1,
+            2048
+          ]
+        }
+      ],
+      "name": "lm_head",
+      "outputs": [
+        {
+          "dtype": "int32",
+          "name": "token_id",
+          "shape": [
+            1,
+            1
+          ]
+        }
+      ],
+      "role": "lm_head",
+      "seq_len": 1,
+      "stage": "output"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:92de129195d634d3866437ce9bee1277259d28970fa221fd46e8c65d40689bee",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_0",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:7ac8dc049e02a258bbc1139af9560239e39b89440364f9b2af9011bf37d0096d",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_0",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.0.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:c981412c28df45c608516a8fe97a3886a2c4c81ebebc015698e9f6c8495a2950",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_1",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:37ccd22d411054e0435121e7eb3ba8a9c42d670dc5e0f7da08bc959aed92534a",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_1",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.1.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:31803a99854d48a8a622b2e84d3c51fb9f1c5ca113924d39a22dd9faf03a9328",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_2",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:4afd3bc110c144c936c46bfe403206cb85e3214ec3cfd84273a6f955dc57c8b4",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_2",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.2.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:66d3e1e9cf93b6a829830aaf2940a24e5989498286b48e616abb8f8d239e14ac",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_3",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:eee67babe07fa78ab728da950abea7d524af5114c5d3c77bd854a945f778bc1e",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_3",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:9188fb56848c6c6ea3cb3d0c1f0e873cf19aa273b6a91256214877f285450415",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_3",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:a47f97e4b59ec9d46c552f9d3880fe25851e7ea205aca46ef49f65718dcdab29",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_4",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:8581c8d62d6a36625b65e52e80449c5862a3cc6e09d86e3b60f9a53946355a13",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_4",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.4.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:126f3fe337bad7eaaacfc15553566d4b41d51bb8caadfe578b16fdc1f01067c4",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_5",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:f6b86d8d1fc6d83bdeef3f382bcff8ffe834fa1328eb76ebd5bfefeec1126faa",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_5",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.5.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:80a933ee34c1b03caa7e64b87f1f5345ecaf5cb2ed1a7c6907fb810f4a915140",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_6",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:cbe0908f731bee1f0be95107c317f9e275da205f7a200a373ec42c8e598b6b5e",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_6",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.6.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:c196012c5285a618189dc3e7bb1ac2aecc346add32fec0a68e5224e1f662fafa",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_7",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:c603b675a10c858dae4858c3213be0983d8d6ba3e802d82d6caee8d619577136",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_7",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:9c0396d9465b22754b4bc2f110c929fa15ae417135629de2579e33268c6a13a0",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_7",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:35c9134bafe20155ced2824cea9814741d3897463f070159c0a6a28001f9e75d",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_8",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:683d23587004ff38cd9a60e8444611ae20ee6f23120d121f9deb3caff1e5713e",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_8",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.8.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:0c2e7cdbbb90a64fde15bef181a295713dd4819387c9d6e03dfdfe9d4cb6d856",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_9",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:354e5249e1ed3061f28e98d045d24cd0bbba75e63b5a03313cf915b07baa0d13",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_9",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.9.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:66724b6f1c561d06138cd863592c31d70af7254fc6317cbeb2337f05c031ab3d",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_10",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:7e70020b6c10d5233280d2452906fe063560647272c683133bf7711fca601947",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_10",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.10.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:d77e27b0ae3488b62c9544fce6427c7015129064516eacd27d6ec271ebafd6fa",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_11",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:7b29793ae41b820a70c7b67b4063b5faaa20e09c04ecab39e7cc878697fcac99",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_11",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:01f42d8a25b32284f32c966405e842639a2c3b6549b6fa6dcdb82bc5c70b4f01",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_11",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:c0f5a7f924218710a128ea663da871005449934a6e024a659f08350898d8fc62",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_12",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:130108d46a14ba64ad461871053390a8bb5c69edefa116034fa82a66e40c5995",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_12",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.12.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:b1ce8df271d80613b8343022f3c96cf530e087a2f974ae4ab6d5a5b3a6154780",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_13",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:8a18ad4de500757ebffa1c65b7a7e102c6ec8a009e2979854351e73979f52b6d",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_13",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.13.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:0c72368cdb45383e3c07566810ff9649073f8d251add5d895a86564a08f07026",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_14",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:be6577f70356c3a4d4b1082e08943a3c5d7bda204432dbdd24edb965d6997739",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_14",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.14.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:0f4dcf60e530ba6055a30f291b469a1d344e33332051bec96b97f76a148ae6c5",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_15",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:79e582c0580657d774fa061e8174f38281f02d46c7148b605746d132e6f6f0d6",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_15",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:6104cd621c7d5f328dc686d9b8bd963f817d0a8485f717cecffa665950a362d9",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_15",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:568af4f4d5d18900cbe924ef92729e8f7d64926a8b2cf3b00afc0dbdcbfdb46c",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_16",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:ffce28a1ecf1663883d618137c74e7b49a91dba202bf9feea6d2881fdb3b550c",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_16",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.16.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:3843e03223ef64af1de4d21085f3d55c74123bf665d07c0a50cc41088b745919",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_17",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:d35fce257628eced398fc4c403a30f488a24168f6fd7732d3a20d494f2379437",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_17",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.17.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:3f246f2c1a1e4d34d786f992ee31614645e1ffe8aa0adc6d419c1bb7bdc655cf",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_18",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:b605b02899a5abe08ee1e88bead28909d869e121b05923021bc561095007a588",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_18",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.18.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:be43b24806f6d6e3a53d32f587eeb0d9148fb98713a7ea6d0722823dca6e1b30",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_19",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:e7494c6405bfa34ef52109ceec8ef3df69044068a5371d8d52d92fc262c858c2",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_19",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:f0d6cb2d44049a147e64256795f408fd6c4efad1d10892a86be290228efb976a",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_19",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:d005cc420f3241b548b0d28e4232432ffd17f4aeb671a1739bd701265899d82d",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_20",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:223f65369dd1e1ca011b68bd8067230fa1df4d202ac7bfed7eff2014eb3abd07",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_20",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.20.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:0c813bf404aeee1dbe405c7f1e90d9abf7b423bd279463da5a8c45fd0de628b1",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_21",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:7940907c2c921ca6d47f50cca83bea9a099614ef4d38dd9dded645cde9080fab",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_21",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.21.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:9b014a83a733d6dfaf7b48bd56fff4ace3bb21163a64fdd1d4deb99411632f00",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_22",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:1fdecef46401bf3c8c1abec3770f81e8ed5e94f282f6ee5e077a632110c43a0d",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_22",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.22.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:12db591e3df6fe1b635763e29aad8f556a5e411393dc0452d84e985dd0f9452b",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_23",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:0d00ee0bfb58b18a9055fd9c62c2ac94bd53f2ffa08374abfd6a8f845931d048",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_23",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:248b57a6bcd0867c884f42f22ca1fce35d400a6f3512cee65b5ea294c3ab6f44",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_23",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:b04493736691b10c79a33bfc1baef896a42b874b61a5a87a556866ea73a87bd9",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_24",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:eb53f696637ae3aeaa3b2c7845c8bb7885b16636522ecf32b4653d1f0fe8369c",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_24",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.24.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:556374542b63e42e379d2e455e4809b280ad2e919dd46abf7a2090380b22b519",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_25",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:e6b9a416bda594ae734e234ddf94c955e06fe23512573fb369e52f4fcac6f34e",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_25",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.25.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:652f194274943f00b46163103e5a3cb766e48b9f782402d7fc6395ddfd055306",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_26",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:44cfd5c378a1f325ecaeda474649b80d6733ec4dc8b77d46c9af8b0b63c74da6",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_26",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.26.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:c9bcbd74de95996cbcdee9b7c86b35590676a1ae40a61f88c77098c81b1e015d",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_27",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:813d72c08862cdc0834b58514762e488703d30a7a02f089fc4eae891ad383c76",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_27",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:68f6890424df028875c334184548fb2312815a389e328b7adb40b73170651708",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_27",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:0f2d871d20afd814be88201dbc72f84546f435b04fed892dbfcc7f67a8d32f47",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_28",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:414e5991c672e637ce28743dd14516a5a6e6da0e3f2994e5f00e896e6e795a8f",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_28",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.28.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:8004fdfeee62c1a0cfafcbb0f3a2fb01963a5bd9610aaa8788407e2886e5e7a7",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_29",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:6cedb3d9d21b41f90a79353d7db7a987e3e1ef43976e2562b5410e44474d2bda",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_29",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.29.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:e685c026696203f4c030f517aaa65fe7db66340244e84b701071b1e87a39580f",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_30",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:1a9f5ecb35e2d0ff91842d2c2d8f636fd31a8ae496f0e011d0065c255e4ede34",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_30",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.30.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:2ed0bcef349e57b5e015d28c8b2ccf4016d9d876f80253fbbdd6be689b1ed663",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_31",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:aa94dac02f1f9a2ec988dd1c78251105218b59b0db75c4b664cf40e4cf9f78e3",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_31",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:28131b117c0b2c5a13e268de587cd1dfa6c8fb04d6f6d8ab02de86e802d2acdb",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_31",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:c00f071eaabb13b72a9aebbdd22ff397b080a4c9455ba3ce1b7c74eb732b0404",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_32",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:8339819bd637fe8f84e3b859070d9b2a0ed675e8c2a5bbb300623437116092d3",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_32",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.32.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:6bc48907e3e7588c53bc0201de56d8b7fa1cc4bc7e46dbfe1a521bd26f5658f4",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_33",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:91b63ebef5f9117bc0cade920ad3ebbbd4d948b8553f1ee5b92fbc83aa105c72",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_33",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.33.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:d3b2d9fdd16e5058723428c46c8428b521578cf94b9fe8f926d7e64035b114a4",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_34",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:71fe3deb6d0805922029056169d6171b21bb61c28bcac8b1ffbb7fa1ef4e055c",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_34",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.34.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:c97a518ec8a55df9f1ff95aaa0e2bd4fc394bcb49cec26611c73a7be6b30b440",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_35",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487903232,
+      "bmodel_sha256": "sha256:fd9861086ac0d732978953d1946bcd3c93b4ee36558a21228d4e0422e684fd5f",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_35",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488058880,
+      "bmodel_sha256": "sha256:beee77b39e3f7ab38004bd2a7dc66891392d08552fd91e229d9556a082544d5f",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_35",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:9d22b92f783ef36d6f775c74343149f9721088e5ef0b7a7a3ee855e1678c7ac2",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_36",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:b5e26d8549458545098a314a1324c38c600c18e651ea8d993c99c71f582a67d3",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_36",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.36.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:141f950f0dfa3b2a0b44359e3cb02d3218fa7926f190da6086f7419e70589b39",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_37",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:3444f7d535d25c3d9bf564a8d34aff3c56a87792475be830f72f4cd3cd23bf84",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_37",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.37.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 499724288,
+      "bmodel_sha256": "sha256:278a5dda4adccc0123dc64f0ecafec8c2ccd98c2f9cb83b823113567ca8a9b89",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_states",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "name": "block_38",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_states",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 499826688,
+      "bmodel_sha256": "sha256:68eff8c13adadbe90dd7195a2718420456b2b83d777fff2f32fa386d6d894966",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "conv_state",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "recurrent_state",
+          "shape": [
+            1,
+            32,
+            128,
+            128
+          ]
+        }
+      ],
+      "name": "block_cache_38",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "model.language_model.layers.38.linear_attn.conv1d.concat",
+          "shape": [
+            1,
+            8192,
+            4
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    },
+    {
+      "bmodel_bytes": 487907328,
+      "bmodel_sha256": "sha256:6ea3f3dd09bc2357048240223a74fa07ed0359c745c362fd9a046e966c2e66fb",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        }
+      ],
+      "name": "block_39",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 487907328,
+      "bmodel_sha256": "sha256:fa97c0278ea110a25d320a3fd6f97dc933bf3f912dd73a75e652337a411f2cda",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_kv_39",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            2048,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            2048,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "prefill_history_block",
+      "seq_len": 2048,
+      "stage": "prefill"
+    },
+    {
+      "bmodel_bytes": 488062976,
+      "bmodel_sha256": "sha256:9230798a16fcfd9c0cd83dec93e0d79a7d67df32b3ebe186ddc9b591184a3b90",
+      "inputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "input_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "int32",
+          "name": "position_ids",
+          "shape": [
+            3,
+            1
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "attention_mask",
+          "shape": [
+            1,
+            1,
+            1,
+            8193
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_k",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "history_v",
+          "shape": [
+            1,
+            8192,
+            2,
+            256
+          ]
+        }
+      ],
+      "name": "block_cache_39",
+      "outputs": [
+        {
+          "dtype": "bfloat16",
+          "name": "output_states",
+          "shape": [
+            1,
+            1,
+            2048
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "k_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        },
+        {
+          "dtype": "bfloat16",
+          "name": "v_cache",
+          "shape": [
+            1,
+            1,
+            2,
+            256
+          ]
+        }
+      ],
+      "role": "decode_block",
+      "seq_len": 1,
+      "stage": "decode"
+    }
+  ],
+  "policy": {
+    "chip": "cv84x6",
+    "ctx": 8192,
+    "history_kv": true,
+    "num_core": 4,
+    "output_dir": "qwen36-8k",
+    "prefill_chunk": 2048,
+    "quant_group_size": 128,
+    "quant_symmetric": true,
+    "resume": true,
+    "stages": [],
+    "validation": false,
+    "workers": 1
+  },
+  "quant": {
+    "activation": "bf16",
+    "dynamic_patterns": [
+      "-:.*attn.*",
+      "-:.*mlp\\.gate$",
+      "-:.*mtp.*",
+      "-:.*shared_expert.*",
+      "-:.*visual.*",
+      "lm_head",
+      "model.language_model.embed_tokens"
+    ],
+    "group_size": 128,
+    "mixed_precision": true,
+    "recipe": "w4bf16",
+    "source_bits": 4,
+    "source_group_size": 128,
+    "source_method": "gptq",
+    "source_symmetric": true,
+    "symmetric": true,
+    "weight_bits": 4
+  },
+  "source": {
+    "files": {
+      "chat_template.jinja": "sha256:e84f32a23fdda27689f868aa4a1a5621f41133e51a48d7f3efcbea2839574259",
+      "config.json": "sha256:da4b22b707599bf5f2961d9f9d59885ffb7be03b89345227aa0ba0b7640905d8",
+      "generation_config.json": "sha256:4cc335155ab3a10c673c0ff465dc251d15707fe6c928244e9c724b561e30bdaf",
+      "model.safetensors.index.json": "sha256:483170bd31d6eebd8e322b1742dfe0435791105bff74846a8f158201037b1f56",
+      "quantize_config.json": "sha256:5205c336b72de28ec59770e9dabc82247432bf81cf8a363da5817fb8aec3ce5f",
+      "tokenizer.json": "sha256:a16e2120f0438146e52f34462e44362da7b6fc2498152887fa72eb52389aa197",
+      "tokenizer_config.json": "sha256:416c91dfe575faadaa1e1e7450fafe3916e56c7cd13e6cb8909f750369eb8666"
+    },
+    "gguf_sha256": null,
+    "id": "/workspace/bmodel-tools/out/qwen36-source",
+    "kind": "local_hf",
+    "mtp_weights_present": false,
+    "quantization": {
+      "bits": 4,
+      "checkpoint_format": "gptq",
+      "dynamic_patterns": [
+        "-:.*attn.*",
+        "-:.*mlp\\.gate$",
+        "-:.*mtp.*",
+        "-:.*shared_expert.*",
+        "-:.*visual.*",
+        "lm_head",
+        "model.language_model.embed_tokens"
+      ],
+      "group_size": 128,
+      "method": "gptq",
+      "pack_dtype": "int32",
+      "symmetric": true
+    },
+    "revision": "local",
+    "weight_shards": [
+      {
+        "bytes": 4291974936,
+        "name": "model-00001-of-00006.safetensors",
+        "sha256": "sha256:5ab94458b7a7e063140fa70b32a198bde8c5bdef2e7f531330dbb3bb090624a1"
+      },
+      {
+        "bytes": 4297721744,
+        "name": "model-00002-of-00006.safetensors",
+        "sha256": "sha256:6e590415f26aa68063063aceacf36e61c165952b65bd181a9e71beed026a08b3"
+      },
+      {
+        "bytes": 4299157440,
+        "name": "model-00003-of-00006.safetensors",
+        "sha256": "sha256:20401755b2344699ed8e876e958a6f76f1467c1bce55cf966f92d85f5a3d495b"
+      },
+      {
+        "bytes": 4299149176,
+        "name": "model-00004-of-00006.safetensors",
+        "sha256": "sha256:573ca8522753e51d685b379a4dc50598974b5fa3c96a8e69af1a6e8862e0e062"
+      },
+      {
+        "bytes": 4299142712,
+        "name": "model-00005-of-00006.safetensors",
+        "sha256": "sha256:97180ffcbb77f425744ee4ff1cc1bf21646f6b570f5662f3cc1cb5056ae88ea3"
+      },
+      {
+        "bytes": 1243499560,
+        "name": "model-00006-of-00006.safetensors",
+        "sha256": "sha256:c51aeb8a357d8ce2eb2d79865aa681306152d02684663bfdcd3d03c100179661"
+      }
+    ]
+  },
+  "stages": {
+    "262144": {
+      "reason": "previous stage not complete; 256K full stage not started",
+      "status": "not_attempted"
+    },
+    "32768": {
+      "reason": "8K final combine required recovery; source deleted after hashing",
+      "status": "not_attempted"
+    },
+    "8192": {
+      "bmodel_bytes": 21653549056,
+      "bmodel_sha256": "sha256:67bb0428aad5bb430680c2859d013fe7ef1df7a58ba503bf3f8439a5fd7a6d38",
+      "inspection": "model_tool --info/--print",
+      "reason": null,
+      "reference_scope": "none",
+      "status": "complete",
+      "structural": "skipped"
+    }
+  },
+  "tool": {
+    "name": "bmodel-tools",
+    "version": "0.1.0"
+  }
+}

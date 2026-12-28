@@ -160,3 +160,88 @@ artifact contract in one place and treats the wheel as a compiler dependency.
 See [MEMORY.md](MEMORY.md) for the policy formulas, [ARTIFACTS.md](ARTIFACTS.md)
 for the output contract, and [ENVIRONMENT.md](ENVIRONMENT.md) for the two Python
 environments.
+
+## Qwen3.6 hybrid MoE route (M2)
+
+The compiler adapter selects the upstream graph owner by the resolved model
+family: `llm.LlmConverter.LlmConverter` for dense Qwen2 and
+`llm.Qwen3_5Converter.Qwen3_5Converter` for `qwen3_5`/`qwen3_5_moe`.  Source
+handle selection is independent: `SafetensorsModelHandle` + the HF config for a
+directory, or `GGUFModelHandle` + `create_gguf_config` (with `llm_only=True`) for
+a local `.gguf`.
+
+The adapter probes `gen_config`, `gen_embedding_lmhead_mlir`, `gen_block_mlir`,
+`use_small_mask`, and `llm_config.layer_types` before generation and fails with
+a typed `CompilerAdapterError` naming any missing surface.  It calls
+`gen_block_mlir(i)` exactly once per layer and never `gen_all_mlir()`,
+`compile_all()`, `execute_tasks()`, or `run()`.
+
+The hybrid plan is layer-type aware (40 layers, 30 linear + 10 full):
+
+| Layer type | Prefill nets | Decode nets |
+|---|---|---|
+| full attention | `block_i` and, with history KV, `block_kv_i` | `block_cache_i` |
+| linear attention | `block_i` (with `conv_states` when history is on) | `block_cache_i` |
+
+Full-attention prefill has no `attention_mask` input; it references the upstream
+small static `attention_mask.weight` of `MASK_SIZE × MASK_SIZE`, with
+`MASK_SIZE = npu_num * 8` (128 for `cv84x6`, 512 for `bm1684x`).
+`position_ids` is the MRoPE `[3, seq]` tensor.  Full `block_kv_i` returns only the
+new chunk K/V (`[1, chunk, 2, 256]`); the decode mask is `[1,1,1,ctx+1]`.
+Linear layers use `recurrent_states [1,32,128,128]` and `conv_states [1,8192,4]`
+(F32), carry no position/mask/KV tensors, and their cache net uses
+`--same_addr 0:0,1:1`.
+
+### Per-layer scheduling and two-level combine
+
+The hybrid path keeps the M1 per-layer barrier and adds a per-layer combine:
+
+```text
+preflight (disk/RAM/device/output estimate)
+  -> tokenizer.gguf + config/
+  -> top nets -> top.bmodel
+  -> for layer i: gen_block_mlir(i) -> compile layer nets -> layer_i.bmodel
+                  -> delete per-net bmodels/npz -> gc.collect()
+  -> top.bmodel + layer_*.bmodel -> model.bmodel (atomic)
+  -> inspect -> manifest -> structural/numeric comparison -> matrix.json
+```
+
+The installed wheel accepts **distinct** combined inputs but crashes on a
+single input or a duplicate-net combine.  The adapter therefore runs an
+acceptance probe (combined `top.bmodel` + a distinct per-net block) before any
+per-net bmodel is deleted.  The final combine strategy is resolved by `--combine-mode auto|stock|tree`
+(default `auto`).  `auto` estimates the final size (top + layer bmodels) and
+checks available RAM/disk; the `tree` path folds distinct inputs in a balanced
+tree under the file-backed allocator shim (`native/file_backed_malloc.cpp`),
+while `stock` keeps the incremental fold.  Inputs are hard-linked until the
+final artifact is inspected; a stock OOM is retried with the tree path from the
+preserved inputs, and a missing shim/tree failure falls back to stock with a
+recorded warning.  If the per-layer acceptance probe fails, set
+`BMODEL_TOOLS_TWO_LEVEL_COMBINE=0` to keep per-net bmodels and use the one-shot
+combine, recording the disk increase.  The fold is also memory-bound:
+plan for roughly twice the accumulator size in free host RAM (measured OOM at
+an 7.92 GB accumulator on a ~30 GiB host).  The recovery path is a balanced-tree
+fold under `native/file_backed_malloc.cpp`, an `LD_PRELOAD` shim that maps large
+allocations to an unlinked sparse file so the page cache can evict them;
+`scripts/combine_tree.py` drives it and hard-links the inputs for preservation.
+
+### Source selection and provenance
+
+`--source-quant auto` maps the pinned exact finetune onto the first supported
+pre-quantized source (GPTQ-Int4), then AutoRound W4A16, then GGUF Q4_K_M, then
+BF16 only with an explicit `bf16` preference.  Local paths are never rewritten
+and base models are never substituted.  The manifest records the method, bits,
+group size, symmetry, dynamic patterns, per-shard SHA-256/sizes, and the MTP
+`weights_present` flag from `model.safetensors.index.json`.
+
+### Reference scope and numeric boundary
+
+Structural comparison is the hard gate.  When the reference context equals the
+target context it enforces exact KV capacity and state shapes
+(`capacity_checked=true`).  When the contexts differ (the only public Qwen3.6
+references are 2048/131072-context base-model `cv84x6` builds) it compares
+architecture parity, masks context-dependent dimensions, and records
+`capacity_checked=false`, `reference.scope="architecture"`.  Reference-only
+`vit`, staged decode `block_cache_{i}_{stage}`, and MTP verification nets are
+recorded and do not fail the LLM-only target.  Token smoke uses an existing
+runner only; a top-k `lm_head` exposes no logits, so KLD is `skipped`.

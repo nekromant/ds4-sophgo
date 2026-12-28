@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..compiler.inspect import NetSignature
+from ..compiler.inspect import NetSignature, TensorSignature
 from ..compiler.recipe import (
     LM_HEAD_LOGITS,
     LM_HEAD_TOPK,
@@ -35,6 +35,99 @@ _LAYERED_ROLES = {
 }
 MEMORY_WARN_FRACTION = 0.05
 MEMORY_FAIL_FRACTION = 0.10
+_CAPACITY_TENSORS = ("history_k", "history_v", "attention_mask")
+_FULL_ATTENTION = "full_attention"
+_LINEAR_ATTENTION = "linear_attention"
+
+
+def _shape_for_compare(tensor: TensorSignature, *, normalize_capacity: bool) -> tuple[int, ...]:
+    shape = list(tensor.shape)
+    # A leading batch-1 dimension on the MRoPE position tensor is accepted.
+    if tensor.name == "position_ids" and len(shape) == 3 and shape[0] == 1:
+        shape = shape[1:]
+    if normalize_capacity:
+        if tensor.name in ("history_k", "history_v") and len(shape) >= 2:
+            shape[1] = 0
+        elif tensor.name == "attention_mask" and len(shape) == 4:
+            shape[-1] = 0
+        elif tensor.name == "attention_mask" and len(shape) == 3:
+            shape[-1] = 0
+    return tuple(shape)
+
+
+def _infer_layer_types(nets: list[NetSignature]) -> dict[int, str]:
+    inferred: dict[int, str] = {}
+    for net in nets:
+        name = net.name
+        if name.startswith("block_kv_"):
+            suffix = name[len("block_kv_") :]
+            if suffix.isdigit():
+                inferred[int(suffix)] = _FULL_ATTENTION
+            continue
+        if not name.startswith("block_"):
+            continue
+        suffix = name[len("block_") :]
+        if not suffix.isdigit():
+            continue
+        index = int(suffix)
+        names = {tensor.name for tensor in net.inputs}
+        if names & {"conv_state", "conv_states", "recurrent_state", "recurrent_states"}:
+            inferred.setdefault(index, _LINEAR_ATTENTION)
+        elif names & {"history_k", "history_v", "attention_mask"}:
+            inferred.setdefault(index, _FULL_ATTENTION)
+    return inferred
+
+
+def _reference_context(nets: list[NetSignature]) -> int | None:
+    contexts: list[int] = []
+    for net in nets:
+        for tensor in net.inputs:
+            if tensor.name == "history_k" and len(tensor.shape) == 4:
+                contexts.append(int(tensor.shape[1]))
+            elif tensor.name == "attention_mask" and len(tensor.shape) == 4:
+                contexts.append(max(0, int(tensor.shape[-1]) - 1))
+    positive = [value for value in contexts if value > 0]
+    return max(positive) if positive else None
+
+
+@dataclass(frozen=True)
+class StructuralResult:
+    status: str
+    issues: tuple[str, ...] = field(default_factory=tuple)
+    warnings: tuple[str, ...] = field(default_factory=tuple)
+    roles: dict[str, int] = field(default_factory=dict)
+    target_lm_head_mode: str = ""
+    reference_lm_head_mode: str = ""
+    memory: dict[str, Any] = field(default_factory=dict)
+    degraded: bool = False
+    capacity_checked: bool = True
+    reference_scope: str = "exact"
+    target_ctx: int | None = None
+    reference_ctx: int | None = None
+    layer_types: tuple[str, ...] = ()
+    reference_only: tuple[str, ...] = ()
+
+    @property
+    def passed(self) -> bool:
+        return self.status == "pass"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "issues": list(self.issues),
+            "warnings": list(self.warnings),
+            "roles": dict(self.roles),
+            "target_lm_head_mode": self.target_lm_head_mode,
+            "reference_lm_head_mode": self.reference_lm_head_mode,
+            "memory": dict(self.memory),
+            "degraded": self.degraded,
+            "capacity_checked": self.capacity_checked,
+            "reference_scope": self.reference_scope,
+            "target_ctx": self.target_ctx,
+            "reference_ctx": self.reference_ctx,
+            "layer_types": list(self.layer_types),
+            "reference_only": list(self.reference_only),
+        }
 
 
 def net_seq_len(net: NetSignature, role: str) -> int:
@@ -98,6 +191,8 @@ def _compare_tensor_maps(
     reference: NetSignature,
     issues: list[str],
     warnings: list[str],
+    *,
+    normalize_capacity: bool = False,
 ) -> None:
     """Compare by position, not by compiler-generated tensor name.
 
@@ -132,7 +227,13 @@ def _compare_tensor_maps(
         for index, (target_tensor, reference_tensor) in enumerate(
             zip(target_tensors, reference_tensors, strict=True)
         ):
-            if target_tensor.shape != reference_tensor.shape:
+            target_shape = _shape_for_compare(
+                target_tensor, normalize_capacity=normalize_capacity
+            )
+            reference_shape = _shape_for_compare(
+                reference_tensor, normalize_capacity=normalize_capacity
+            )
+            if target_shape != reference_shape:
                 issues.append(
                     f"{role} {target.name}: {direction}[{index}] ({target_tensor.name!r}) "
                     f"shape {list(target_tensor.shape)} != reference "
@@ -146,34 +247,6 @@ def _compare_tensor_maps(
                 )
 
 
-@dataclass(frozen=True)
-class StructuralResult:
-    status: str
-    issues: tuple[str, ...] = field(default_factory=tuple)
-    warnings: tuple[str, ...] = field(default_factory=tuple)
-    roles: dict[str, int] = field(default_factory=dict)
-    target_lm_head_mode: str = ""
-    reference_lm_head_mode: str = ""
-    memory: dict[str, Any] = field(default_factory=dict)
-    degraded: bool = False
-
-    @property
-    def passed(self) -> bool:
-        return self.status == "pass"
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "status": self.status,
-            "issues": list(self.issues),
-            "warnings": list(self.warnings),
-            "roles": dict(self.roles),
-            "target_lm_head_mode": self.target_lm_head_mode,
-            "reference_lm_head_mode": self.reference_lm_head_mode,
-            "memory": dict(self.memory),
-            "degraded": self.degraded,
-        }
-
-
 def _lm_head_mode(net: NetSignature, vocab_size: int) -> str:
     for output in net.outputs:
         if "token" in output.name.lower():
@@ -185,6 +258,12 @@ def _lm_head_mode(net: NetSignature, vocab_size: int) -> str:
     return "unknown"
 
 
+def _expected_layer_types(profile: Qwen2Profile) -> tuple[str, ...]:
+    if profile.layer_types:
+        return tuple(profile.layer_types)
+    return (_FULL_ATTENTION,) * profile.n_layers
+
+
 def compare_structural(
     target: list[NetSignature],
     reference: list[NetSignature],
@@ -193,6 +272,9 @@ def compare_structural(
     target_memory_bytes: int | None = None,
     reference_memory_bytes: int | None = None,
     reference_degraded: bool = False,
+    target_ctx: int | None = None,
+    reference_ctx: int | None = None,
+    reference_base_model: bool | None = None,
 ) -> StructuralResult:
     issues: list[str] = []
     warnings: list[str] = []
@@ -207,9 +289,43 @@ def compare_structural(
             issues.append(f"target contains unrecognized net {net.name!r}")
         else:
             roles[role] = roles.get(role, 0) + 1
+    reference_only: list[str] = []
     for net in reference:
-        if classify_net(net.name) is None:
-            warnings.append(f"reference contains ignored net {net.name!r}")
+        if classify_net(net.name) is not None:
+            continue
+        name = str(net.name)
+        if name == "vit":
+            if "vit" not in reference_only:
+                reference_only.append("vit")
+            warnings.append(
+                "reference contains a vision tower (vit); the LLM-only target omits "
+                "vision as a non-goal, recorded as reference_only"
+            )
+        elif re.fullmatch(r"block_cache_\d+_\d+", name):
+            if name not in reference_only:
+                reference_only.append(name)
+            warnings.append(
+                f"reference contains staged decode net {name}; the target uses one "
+                "decode net per layer (reference_only, not a failure)"
+            )
+        elif name.startswith("block_verify_"):
+            if name not in reference_only:
+                reference_only.append(name)
+            warnings.append(
+                f"reference contains MTP verification net {name}; MTP is deferred and "
+                "the net is reference_only"
+            )
+        else:
+            warnings.append(f"reference contains ignored net {name!r}")
+
+    expected_types = _expected_layer_types(profile)
+    hybrid = bool(profile.layer_types)
+    expected_full = [
+        index for index, value in enumerate(expected_types) if value == _FULL_ATTENTION
+    ]
+    expected_linear = [
+        index for index, value in enumerate(expected_types) if value == _LINEAR_ATTENTION
+    ]
 
     for required in ("prefill_embedding", "decode_embedding", "lm_head"):
         if roles.get(required, 0) == 0:
@@ -217,16 +333,37 @@ def compare_structural(
     for role in ("prefill_block", "decode_block"):
         count = roles.get(role, 0)
         if count != profile.n_layers:
+            issues.append(f"target has {count} {role} nets; expected {profile.n_layers}")
+
+    # Infer and check the per-layer attention pattern from the target signatures.
+    target_types = _infer_layer_types(target)
+    target_layer_types = tuple(
+        target_types.get(index, expected_types[index] if index < len(expected_types) else "")
+        for index in range(profile.n_layers)
+    )
+    for index in range(profile.n_layers):
+        expected = expected_types[index] if index < len(expected_types) else _FULL_ATTENTION
+        observed = target_types.get(index)
+        if observed is not None and observed != expected:
             issues.append(
-                f"target has {count} {role} nets; expected {profile.n_layers}"
+                f"target layer {index} is {observed} but the resolved policy expects {expected}"
             )
     if profile.history_kv:
         count = roles.get("prefill_history_block", 0)
-        if count != profile.n_layers:
+        if hybrid:
+            expected_count = len(expected_full)
+        else:
+            expected_count = profile.n_layers
+        if count != expected_count:
             issues.append(
-                f"history KV is on but target has {count} prefill_history_block "
-                f"nets; expected {profile.n_layers}"
+                f"history KV is on but target has {count} prefill_history_block nets; "
+                f"expected {expected_count}"
             )
+        for index in expected_linear:
+            if f"block_kv_{index}" in target_by_name:
+                issues.append(
+                    f"target linear-attention layer {index} must not have block_kv_{index}"
+                )
     elif roles.get("prefill_history_block", 0):
         issues.append("history KV is off but target contains prefill_history_block nets")
 
@@ -250,6 +387,36 @@ def compare_structural(
         issues.append(
             "target has history KV off but the reference contains prefill_history_block nets"
         )
+
+    # Cross-context references are architecture-scoped: capacity dimensions are
+    # masked and the difference is recorded rather than failed.
+    resolved_target_ctx = int(target_ctx or profile.ctx)
+    resolved_reference_ctx = int(
+        reference_ctx or _reference_context(reference) or resolved_target_ctx
+    )
+    capacity_checked = resolved_target_ctx == resolved_reference_ctx
+    scope = "exact" if capacity_checked else "architecture"
+    if not capacity_checked:
+        warnings.append(
+            f"reference context {resolved_reference_ctx} differs from target context "
+            f"{resolved_target_ctx}; capacity_checked=false, reference.scope=architecture"
+        )
+
+    # Compare the layer-type pattern with the reference when it is visible.
+    reference_types = _infer_layer_types(reference)
+    if reference_types and target_types:
+        reference_pattern = tuple(
+            reference_types.get(index, "") for index in range(profile.n_layers)
+        )
+        target_pattern = tuple(
+            target_types.get(index, "") for index in range(profile.n_layers)
+        )
+        if reference_pattern != target_pattern:
+            warnings.append(
+                "reference layer-type pattern differs from the target "
+                f"(target={list(target_pattern)}, reference={list(reference_pattern)}); "
+                "compared by role/semantics"
+            )
 
     target_lm = target_by_name.get("lm_head")
     reference_lm = reference_by_name.get("lm_head")
@@ -288,6 +455,7 @@ def compare_structural(
         reference_by_name,
         issues,
         warnings,
+        normalize_capacity=not capacity_checked,
     )
     _compare_role(
         "decode_embedding",
@@ -296,6 +464,7 @@ def compare_structural(
         reference_by_name,
         issues,
         warnings,
+        normalize_capacity=not capacity_checked,
     )
     for layer in range(profile.n_layers):
         _compare_role(
@@ -305,6 +474,7 @@ def compare_structural(
             reference_by_name,
             issues,
             warnings,
+            normalize_capacity=not capacity_checked,
         )
         _compare_role(
             "decode_block",
@@ -313,22 +483,31 @@ def compare_structural(
             reference_by_name,
             issues,
             warnings,
+            normalize_capacity=not capacity_checked,
         )
         if profile.history_kv:
-            _compare_role(
-                "prefill_history_block",
-                f"block_kv_{layer}",
-                target_by_name,
-                reference_by_name,
-                issues,
-                warnings,
+            layer_is_full = (
+                expected_types[layer] == _FULL_ATTENTION
+                if layer < len(expected_types)
+                else True
             )
+            if not hybrid or layer_is_full:
+                _compare_role(
+                    "prefill_history_block",
+                    f"block_kv_{layer}",
+                    target_by_name,
+                    reference_by_name,
+                    issues,
+                    warnings,
+                    normalize_capacity=not capacity_checked,
+                )
 
     memory: dict[str, Any] = {
         "target_device_bytes": target_memory_bytes,
         "reference_device_bytes": reference_memory_bytes,
+        "capacity_checked": capacity_checked,
     }
-    if target_memory_bytes and reference_memory_bytes:
+    if capacity_checked and target_memory_bytes and reference_memory_bytes:
         delta = abs(target_memory_bytes - reference_memory_bytes) / reference_memory_bytes
         memory["delta_fraction"] = delta
         if delta > MEMORY_FAIL_FRACTION:
@@ -339,6 +518,20 @@ def compare_structural(
             warnings.append(
                 f"device memory differs by {delta:.1%} (> {MEMORY_WARN_FRACTION:.0%})"
             )
+    elif not capacity_checked and target_memory_bytes and reference_memory_bytes:
+        warnings.append(
+            "device memory comparison is exact-context only; cross-context memory "
+            "differences are reported but not gated"
+        )
+        memory["delta_fraction"] = abs(
+            target_memory_bytes - reference_memory_bytes
+        ) / reference_memory_bytes
+
+    if reference_base_model:
+        warnings.append(
+            "the public reference is a base-model build; comparison is architecture "
+            "parity, not weight identity, and no numeric claim is made"
+        )
 
     return StructuralResult(
         status="fail" if issues else "pass",
@@ -349,6 +542,12 @@ def compare_structural(
         reference_lm_head_mode=reference_mode,
         memory=memory,
         degraded=reference_degraded,
+        capacity_checked=capacity_checked,
+        reference_scope=scope,
+        target_ctx=resolved_target_ctx,
+        reference_ctx=resolved_reference_ctx,
+        layer_types=target_layer_types,
+        reference_only=tuple(reference_only),
     )
 
 
@@ -383,6 +582,8 @@ def _compare_role(
     reference_by_name: dict[str, NetSignature],
     issues: list[str],
     warnings: list[str],
+    *,
+    normalize_capacity: bool = False,
 ) -> None:
     target = target_by_name.get(name)
     reference = reference_by_name.get(name)
@@ -396,7 +597,14 @@ def _compare_role(
             f"{name}: dynamic marker target={target.dynamic} reference={reference.dynamic}"
         )
         return
-    _compare_tensor_maps(role, target, reference, issues, warnings)
+    _compare_tensor_maps(
+        role,
+        target,
+        reference,
+        issues,
+        warnings,
+        normalize_capacity=normalize_capacity,
+    )
 
 
 __all__ = [

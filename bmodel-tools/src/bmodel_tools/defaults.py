@@ -11,14 +11,21 @@ from typing import Any
 from .errors import PolicyError
 
 DEFAULT_CHIP = "bm1684x"
+HYBRID_DEFAULT_CHIP = "cv84x6"
 DEFAULT_QUANT = "w4bf16"
 DEFAULT_CTX_LIMIT = 8192
+HYBRID_DEFAULT_CTX = 8192
 DEFAULT_PREFILL_CHUNK = 2048
+HYBRID_PREFILL_CHUNK = 2048
 HISTORY_KV_THRESHOLD = 4096
 MAX_DEFAULT_WORKERS = 2
+HYBRID_WORKERS = 1
 DEFAULT_MEMORY_RESERVE_FRACTION = 0.25
+HYBRID_CHIP_CORES: dict[str, int] = {"cv84x6": 4}
+DEFAULT_STAGES: tuple[int, ...] = (8192, 32768, 262144)
+SAFE_HYBRID_DEFAULT_STAGES: tuple[int, ...] = (8192,)
 
-SUPPORTED_CHIPS = ("bm1684x",)
+SUPPORTED_CHIPS = ("bm1684x", "cv84x6")
 SUPPORTED_QUANTS = ("w4bf16",)
 
 QUANT_RECIPES: dict[str, dict[str, Any]] = {
@@ -43,6 +50,10 @@ class Policy:
     validation: bool
     resume: bool
     output_dir: str
+    num_core: int = 0
+    quant_group_size: int = 64
+    quant_symmetric: bool = False
+    stages: tuple[int, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -54,6 +65,10 @@ class Policy:
             "validation": self.validation,
             "resume": self.resume,
             "output_dir": self.output_dir,
+            "num_core": self.num_core,
+            "quant_group_size": self.quant_group_size,
+            "quant_symmetric": self.quant_symmetric,
+            "stages": list(self.stages),
         }
 
 
@@ -110,9 +125,31 @@ def default_output_dir(slug: str, quant: str, chip: str) -> str:
     return f"./out/{slug}_{quant}_{chip}"
 
 
-def quant_recipe(quant: str) -> dict[str, Any]:
+def quant_recipe(
+    quant: str,
+    *,
+    group_size: int | None = None,
+    symmetric: bool | None = None,
+) -> dict[str, Any]:
     normalized = _normalize_choice(quant, SUPPORTED_QUANTS, "quantization")
-    return dict(QUANT_RECIPES[normalized])
+    recipe = dict(QUANT_RECIPES[normalized])
+    if group_size is not None:
+        if group_size <= 0:
+            raise PolicyError(f"quant group size must be positive, got {group_size}")
+        recipe["group_size"] = int(group_size)
+    if symmetric is not None:
+        recipe["symmetric"] = bool(symmetric)
+    return recipe
+
+
+def is_hybrid_model(model_info: Any) -> bool:
+    return bool(getattr(model_info, "layer_types", ())) or str(
+        getattr(model_info, "model_type", "")
+    ).lower() in ("qwen3_5", "qwen3_5_moe", "qwen35", "qwen35moe")
+
+
+def default_chip_for(model_info: Any) -> str:
+    return HYBRID_DEFAULT_CHIP if is_hybrid_model(model_info) else DEFAULT_CHIP
 
 
 def read_available_memory_bytes() -> int | None:
@@ -178,21 +215,32 @@ def resolve_policy(
     available_memory_bytes: int | None = None,
     per_worker_bytes: int | None = None,
     apply_memory_reduction: bool = True,
+    source_quant: dict[str, Any] | None = None,
+    stages: tuple[int, ...] | None = None,
+    preflight: bool = True,
 ) -> Policy:
     """Resolve defaults, apply explicit overrides, and validate the result.
 
     ``chunk`` is never silently raised to ``ctx``.  Explicit worker counts are
     treated as an operator override and skip the automatic memory reduction.
+
+    Qwen3.5/3.6 hybrid MoE defaults to ``cv84x6`` (4-core), ``workers=1`` and the
+    source-driven int4 group size/symmetry.  The dense Qwen2 defaults are
+    unchanged.
     """
 
-    resolved_chip = _normalize_choice(chip or DEFAULT_CHIP, SUPPORTED_CHIPS, "chip")
+    hybrid = is_hybrid_model(model_info)
+    resolved_chip = _normalize_choice(
+        chip or default_chip_for(model_info), SUPPORTED_CHIPS, "chip"
+    )
     resolved_quant = _normalize_choice(quant or DEFAULT_QUANT, SUPPORTED_QUANTS, "quantization")
 
     max_position = getattr(model_info, "max_position_embeddings", None)
     max_position = _require_positive_int(max_position, "max_position_embeddings")
 
     if ctx is None:
-        resolved_ctx = min(max_position, DEFAULT_CTX_LIMIT)
+        default_limit = HYBRID_DEFAULT_CTX if hybrid else DEFAULT_CTX_LIMIT
+        resolved_ctx = min(max_position, default_limit)
     else:
         resolved_ctx = _require_positive_int(ctx, "ctx")
         if resolved_ctx > max_position:
@@ -201,8 +249,9 @@ def resolve_policy(
                 f"({max_position})"
             )
 
+    default_chunk = HYBRID_PREFILL_CHUNK if hybrid else DEFAULT_PREFILL_CHUNK
     if chunk is None:
-        resolved_chunk = min(DEFAULT_PREFILL_CHUNK, resolved_ctx)
+        resolved_chunk = min(default_chunk, resolved_ctx)
     else:
         resolved_chunk = _require_positive_int(chunk, "prefill_chunk")
         if resolved_chunk > resolved_ctx:
@@ -219,6 +268,32 @@ def resolve_policy(
     resolved_validation = bool(validation) if validation is not None else False
     resolved_resume = bool(resume) if resume is not None else True
 
+    resolved_group_size = 64
+    resolved_symmetric = False
+    if source_quant:
+        try:
+            source_group = int(source_quant.get("group_size") or 0)
+        except (TypeError, ValueError):
+            source_group = 0
+        if source_group > 0:
+            resolved_group_size = source_group
+        if source_quant.get("symmetric") is not None:
+            resolved_symmetric = bool(source_quant["symmetric"])
+    elif hybrid:
+        resolved_group_size = 128
+
+    resolved_stages: tuple[int, ...] = ()
+    if stages:
+        resolved_stages = tuple(int(value) for value in stages)
+        if any(value <= 0 for value in resolved_stages):
+            raise PolicyError("stage contexts must be positive")
+        if len(set(resolved_stages)) != len(resolved_stages):
+            raise PolicyError("stage contexts must be unique")
+        if any(value > max_position for value in resolved_stages):
+            raise PolicyError(
+                f"a stage context exceeds max_position_embeddings ({max_position})"
+            )
+
     slug = source_slug or slugify(
         getattr(model_info, "name", None) or getattr(model_info, "architecture", "model")
     )
@@ -227,13 +302,14 @@ def resolve_policy(
         raise PolicyError("output directory cannot be empty")
 
     explicit_workers = workers is not None
-    resolved_workers = (
-        _require_positive_int(workers, "workers")
-        if explicit_workers
-        else _default_workers(cpu_count)
-    )
+    if explicit_workers:
+        resolved_workers = _require_positive_int(workers, "workers")
+    elif hybrid:
+        resolved_workers = HYBRID_WORKERS
+    else:
+        resolved_workers = _default_workers(cpu_count)
 
-    if apply_memory_reduction and not explicit_workers:
+    if apply_memory_reduction and not explicit_workers and not hybrid:
         if per_worker_bytes is None:
             from . import memory  # local import keeps defaults independent otherwise
 
@@ -242,6 +318,7 @@ def resolve_policy(
                 ctx=resolved_ctx,
                 chunk=resolved_chunk,
                 quant=resolved_quant,
+                group_size=resolved_group_size,
             )
             per_worker_bytes = memory.per_worker_peak_bytes(estimate, model_info)
         if available_memory_bytes is None:
@@ -251,6 +328,27 @@ def resolve_policy(
             per_worker_bytes,
             available_memory_bytes,
         )
+
+    num_core = HYBRID_CHIP_CORES.get(resolved_chip, 0)
+
+    if preflight:
+        from . import memory
+
+        estimate = memory.estimate_memory(
+            model_info,
+            ctx=resolved_ctx,
+            chunk=resolved_chunk,
+            quant=resolved_quant,
+            group_size=resolved_group_size,
+        )
+        device = memory.preflight_device_budget(
+            model_info,
+            estimate,
+            chip=resolved_chip,
+            ctx=resolved_ctx,
+        )
+        if not device["ok"]:
+            raise PolicyError(str(device["reason"]))
 
     return Policy(
         chip=resolved_chip,
@@ -262,4 +360,8 @@ def resolve_policy(
         validation=resolved_validation,
         resume=resolved_resume,
         output_dir=str(resolved_output),
+        num_core=num_core,
+        quant_group_size=resolved_group_size,
+        quant_symmetric=resolved_symmetric,
+        stages=resolved_stages,
     )

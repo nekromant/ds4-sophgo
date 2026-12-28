@@ -1,0 +1,314 @@
+{
+  "accum": "/workspace/bmodel-tools/out/qwen36-8k/.model.accum11.bmodel",
+  "final": {
+    "elapsed_s": 665.621,
+    "input_bytes": 21660340224,
+    "inputs": [
+      ".model.accum11.bmodel",
+      "level4_0.bmodel"
+    ],
+    "output": "model.bmodel",
+    "output_bytes": 21653549056
+  },
+  "layers": 28,
+  "levels": [
+    {
+      "combines": [
+        {
+          "elapsed_s": 53.618,
+          "input_bytes": 999718912,
+          "inputs": [
+            "layer_12.bmodel",
+            "layer_13.bmodel"
+          ],
+          "output": "level0_0.bmodel",
+          "output_bytes": 993112064
+        },
+        {
+          "elapsed_s": 5.09,
+          "input_bytes": 987987968,
+          "inputs": [
+            "layer_14.bmodel",
+            "layer_15.bmodel"
+          ],
+          "output": "level0_1.bmodel",
+          "output_bytes": 981508096
+        },
+        {
+          "elapsed_s": 3.851,
+          "input_bytes": 999718912,
+          "inputs": [
+            "layer_16.bmodel",
+            "layer_17.bmodel"
+          ],
+          "output": "level0_2.bmodel",
+          "output_bytes": 993112064
+        },
+        {
+          "elapsed_s": 4.722,
+          "input_bytes": 987987968,
+          "inputs": [
+            "layer_18.bmodel",
+            "layer_19.bmodel"
+          ],
+          "output": "level0_3.bmodel",
+          "output_bytes": 981508096
+        },
+        {
+          "elapsed_s": 3.96,
+          "input_bytes": 999718912,
+          "inputs": [
+            "layer_20.bmodel",
+            "layer_21.bmodel"
+          ],
+          "output": "level0_4.bmodel",
+          "output_bytes": 993112064
+        },
+        {
+          "elapsed_s": 4.988,
+          "input_bytes": 987987968,
+          "inputs": [
+            "layer_22.bmodel",
+            "layer_23.bmodel"
+          ],
+          "output": "level0_5.bmodel",
+          "output_bytes": 981508096
+        },
+        {
+          "elapsed_s": 37.169,
+          "input_bytes": 999718912,
+          "inputs": [
+            "layer_24.bmodel",
+            "layer_25.bmodel"
+          ],
+          "output": "level0_6.bmodel",
+          "output_bytes": 993112064
+        },
+        {
+          "elapsed_s": 5.563,
+          "input_bytes": 987987968,
+          "inputs": [
+            "layer_26.bmodel",
+            "layer_27.bmodel"
+          ],
+          "output": "level0_7.bmodel",
+          "output_bytes": 981508096
+        },
+        {
+          "elapsed_s": 3.95,
+          "input_bytes": 999718912,
+          "inputs": [
+            "layer_28.bmodel",
+            "layer_29.bmodel"
+          ],
+          "output": "level0_8.bmodel",
+          "output_bytes": 993112064
+        },
+        {
+          "elapsed_s": 4.885,
+          "input_bytes": 987987968,
+          "inputs": [
+            "layer_30.bmodel",
+            "layer_31.bmodel"
+          ],
+          "output": "level0_9.bmodel",
+          "output_bytes": 981508096
+        },
+        {
+          "elapsed_s": 6.109,
+          "input_bytes": 999718912,
+          "inputs": [
+            "layer_32.bmodel",
+            "layer_33.bmodel"
+          ],
+          "output": "level0_10.bmodel",
+          "output_bytes": 993112064
+        },
+        {
+          "elapsed_s": 16.974,
+          "input_bytes": 987987968,
+          "inputs": [
+            "layer_34.bmodel",
+            "layer_35.bmodel"
+          ],
+          "output": "level0_11.bmodel",
+          "output_bytes": 981508096
+        },
+        {
+          "elapsed_s": 6.226,
+          "input_bytes": 999718912,
+          "inputs": [
+            "layer_36.bmodel",
+            "layer_37.bmodel"
+          ],
+          "output": "level0_12.bmodel",
+          "output_bytes": 993112064
+        },
+        {
+          "elapsed_s": 17.071,
+          "input_bytes": 987992064,
+          "inputs": [
+            "layer_38.bmodel",
+            "layer_39.bmodel"
+          ],
+          "output": "level0_13.bmodel",
+          "output_bytes": 981512192
+        }
+      ],
+      "level": 0
+    },
+    {
+      "combines": [
+        {
+          "elapsed_s": 25.809,
+          "input_bytes": 1974620160,
+          "inputs": [
+            "level0_0.bmodel",
+            "level0_1.bmodel"
+          ],
+          "output": "level1_0.bmodel",
+          "output_bytes": 1968009216
+        },
+        {
+          "elapsed_s": 25.692,
+          "input_bytes": 1974620160,
+          "inputs": [
+            "level0_2.bmodel",
+            "level0_3.bmodel"
+          ],
+          "output": "level1_1.bmodel",
+          "output_bytes": 1968009216
+        },
+        {
+          "elapsed_s": 25.512,
+          "input_bytes": 1974620160,
+          "inputs": [
+            "level0_4.bmodel",
+            "level0_5.bmodel"
+          ],
+          "output": "level1_2.bmodel",
+          "output_bytes": 1968009216
+        },
+        {
+          "elapsed_s": 96.604,
+          "input_bytes": 1974620160,
+          "inputs": [
+            "level0_6.bmodel",
+            "level0_7.bmodel"
+          ],
+          "output": "level1_3.bmodel",
+          "output_bytes": 1968009216
+        },
+        {
+          "elapsed_s": 44.708,
+          "input_bytes": 1974620160,
+          "inputs": [
+            "level0_8.bmodel",
+            "level0_9.bmodel"
+          ],
+          "output": "level1_4.bmodel",
+          "output_bytes": 1968009216
+        },
+        {
+          "elapsed_s": 10.393,
+          "input_bytes": 1974620160,
+          "inputs": [
+            "level0_10.bmodel",
+            "level0_11.bmodel"
+          ],
+          "output": "level1_5.bmodel",
+          "output_bytes": 1968009216
+        },
+        {
+          "elapsed_s": 77.461,
+          "input_bytes": 1974624256,
+          "inputs": [
+            "level0_12.bmodel",
+            "level0_13.bmodel"
+          ],
+          "output": "level1_6.bmodel",
+          "output_bytes": 1968013312
+        }
+      ],
+      "level": 1
+    },
+    {
+      "combines": [
+        {
+          "elapsed_s": 56.161,
+          "input_bytes": 3936018432,
+          "inputs": [
+            "level1_0.bmodel",
+            "level1_1.bmodel"
+          ],
+          "output": "level2_0.bmodel",
+          "output_bytes": 3929227264
+        },
+        {
+          "elapsed_s": 61.712,
+          "input_bytes": 3936018432,
+          "inputs": [
+            "level1_2.bmodel",
+            "level1_3.bmodel"
+          ],
+          "output": "level2_1.bmodel",
+          "output_bytes": 3929227264
+        },
+        {
+          "elapsed_s": 79.61,
+          "input_bytes": 3936018432,
+          "inputs": [
+            "level1_4.bmodel",
+            "level1_5.bmodel"
+          ],
+          "output": "level2_2.bmodel",
+          "output_bytes": 3929227264
+        }
+      ],
+      "level": 2
+    },
+    {
+      "combines": [
+        {
+          "elapsed_s": 270.34,
+          "input_bytes": 7858454528,
+          "inputs": [
+            "level2_0.bmodel",
+            "level2_1.bmodel"
+          ],
+          "output": "level3_0.bmodel",
+          "output_bytes": 7851663360
+        },
+        {
+          "elapsed_s": 172.891,
+          "input_bytes": 5897240576,
+          "inputs": [
+            "level2_2.bmodel",
+            "level1_6.bmodel"
+          ],
+          "output": "level3_1.bmodel",
+          "output_bytes": 5890560000
+        }
+      ],
+      "level": 3
+    },
+    {
+      "combines": [
+        {
+          "elapsed_s": 421.324,
+          "input_bytes": 13742223360,
+          "inputs": [
+            "level3_0.bmodel",
+            "level3_1.bmodel"
+          ],
+          "output": "level4_0.bmodel",
+          "output_bytes": 13735432192
+        }
+      ],
+      "level": 4
+    }
+  ],
+  "model_tool": "/usr/local/lib/python3.10/dist-packages/tpu_mlir/bin/model_tool",
+  "shim": "/workspace/bmodel-tools/out/native/libfile_backed_malloc.so",
+  "threshold_bytes": 1048576
+}

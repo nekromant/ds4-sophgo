@@ -1,0 +1,28 @@
+{
+  "stages": {
+    "262144": {
+      "reason": "previous stage not complete; 256K full stage not started",
+      "status": "not_attempted"
+    },
+    "32768": {
+      "reason": "8K final combine required recovery; source deleted after hashing",
+      "status": "not_attempted"
+    },
+    "8192": {
+      "bmodel_bytes": 21653549056,
+      "bmodel_sha256": "sha256:67bb0428aad5bb430680c2859d013fe7ef1df7a58ba503bf3f8439a5fd7a6d38",
+      "inspection": "model_tool --info/--print",
+      "reason": null,
+      "reference_scope": "none",
+      "status": "complete",
+      "structural": "skipped"
+    }
+  },
+  "target": {
+    "chip": "cv84x6",
+    "quant": "w4bf16",
+    "quant_group_size": 128,
+    "quant_symmetric": true,
+    "source": "/workspace/bmodel-tools/out/qwen36-source"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "purpose": "Prove the integrated converter combine library (tree + file-backed shim) on real per-layer bmodels without recompiling",
+  "result": {
+    "bytes": 3009490944,
+    "elapsed_s": 146.259,
+    "layer_0_has_block_kv": false,
+    "layer_3_has_block_kv": true,
+    "net_names": [
+      "embedding",
+      "embedding_cache",
+      "lm_head",
+      "block_0",
+      "block_cache_0",
+      "block_3",
+      "block_kv_3",
+      "block_cache_3"
+    ],
+    "nets": 8,
+    "peak_rss_bytes": 4057214976,
+    "shim_used": true
+  },
+  "source": "model_tool --extract of the verified 8K model.bmodel",
+  "subset": [
+    "top (embedding, embedding_cache, lm_head)",
+    "layer_0",
+    "layer_3"
+  ]
+}

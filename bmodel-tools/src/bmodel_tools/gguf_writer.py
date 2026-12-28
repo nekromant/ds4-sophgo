@@ -476,6 +476,12 @@ TOKENIZER_CONFIG_FILES: tuple[str, ...] = (
     "merges.txt",
     "chat_template.jinja",
     "chat_template.json",
+    "quantize_config.json",
+    "quantization_config.json",
+    "model.safetensors.index.json",
+    "preprocessor_config.json",
+    "processor_config.json",
+    "added_tokens.json",
 )
 
 
@@ -595,6 +601,26 @@ def _fallback_hf_tokenizer(source_directory: Path) -> dict[str, Any]:
     }
 
 
+def _standalone_chat_template(source_directory: Path) -> str | None:
+    """Read ``chat_template.jinja`` or ``chat_template.json`` when present."""
+
+    jinja = source_directory / "chat_template.jinja"
+    if jinja.is_file():
+        try:
+            text = jinja.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if text.strip():
+            return text
+    document = _read_json(source_directory / "chat_template.json")
+    if isinstance(document, dict):
+        for key in ("chat_template", "default", "template"):
+            value = document.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    return None
+
+
 def _gather_hf_tokenizer(source_directory: Path) -> dict[str, Any]:
     tokenizer_json = _read_json(source_directory / "tokenizer.json")
     tokenizer_config = _read_json(source_directory / "tokenizer_config.json") or {}
@@ -602,8 +628,10 @@ def _gather_hf_tokenizer(source_directory: Path) -> dict[str, Any]:
 
     if tokenizer_json is None:
         fallback = _fallback_hf_tokenizer(source_directory)
-        fallback["chat_template"] = fallback.get("chat_template") or tokenizer_config.get(
-            "chat_template"
+        fallback["chat_template"] = (
+            fallback.get("chat_template")
+            or tokenizer_config.get("chat_template")
+            or _standalone_chat_template(source_directory)
         )
         fallback["special_map"] = special_map
         return fallback
@@ -638,7 +666,10 @@ def _gather_hf_tokenizer(source_directory: Path) -> dict[str, Any]:
         "vocab": vocab,
         "merges": merges,
         "added": added,
-        "chat_template": tokenizer_config.get("chat_template"),
+        "chat_template": (
+            tokenizer_config.get("chat_template")
+            or _standalone_chat_template(source_directory)
+        ),
         "special_map": special_map,
         "tokenizer_config": tokenizer_config,
     }
@@ -739,19 +770,27 @@ def synthesize_hf_tokenizer_gguf(
 
     resolved_context = int(context_length or model_info.max_position_embeddings)
     name = str(getattr(model_info, "name", None) or source_directory.name)
+    model_type = str(getattr(model_info, "model_type", "qwen2")).lower()
+    if model_type == "qwen3_5_moe" or model_type == "qwen35moe":
+        architecture = "qwen35moe"
+    elif model_type == "qwen3_5" or model_type == "qwen35":
+        architecture = "qwen35"
+    else:
+        architecture = "qwen2"
+    prefix = architecture + "."
     records: list[GGUFKeyValue] = [
-        string("general.architecture", "qwen2"),
+        string("general.architecture", architecture),
         string("general.name", name),
-        uint32("qwen2.block_count", int(model_info.n_layers)),
-        uint32("qwen2.embedding_length", int(model_info.hidden_size)),
-        uint32("qwen2.attention.head_count", int(model_info.n_heads)),
-        uint32("qwen2.attention.head_count_kv", int(model_info.n_kv_heads)),
-        uint32("qwen2.attention.key_length", int(model_info.head_dim)),
-        uint32("qwen2.feed_forward_length", int(model_info.intermediate_size)),
-        uint32("qwen2.context_length", resolved_context),
-        uint32("qwen2.vocab_size", vocab_size),
-        float32("qwen2.rope.freq_base", float(model_info.rope_theta)),
-        float32("qwen2.rms_norm_eps", float(getattr(model_info, "rms_norm_eps", 1e-6))),
+        uint32(prefix + "block_count", int(model_info.n_layers)),
+        uint32(prefix + "embedding_length", int(model_info.hidden_size)),
+        uint32(prefix + "attention.head_count", int(model_info.n_heads)),
+        uint32(prefix + "attention.head_count_kv", int(model_info.n_kv_heads)),
+        uint32(prefix + "attention.key_length", int(model_info.head_dim)),
+        uint32(prefix + "feed_forward_length", int(model_info.intermediate_size)),
+        uint32(prefix + "context_length", resolved_context),
+        uint32(prefix + "vocab_size", vocab_size),
+        float32(prefix + "rope.freq_base", float(model_info.rope_theta)),
+        float32(prefix + "rms_norm_eps", float(getattr(model_info, "rms_norm_eps", 1e-6))),
         string("tokenizer.ggml.model", "gpt2"),
         string("tokenizer.ggml.pre", "qwen2"),
         string_array("tokenizer.ggml.tokens", tokens),
@@ -764,6 +803,73 @@ def synthesize_hf_tokenizer_gguf(
         bool_value("tokenizer.ggml.add_bos_token", False),
         bool_value("tokenizer.ggml.add_space_prefix", False),
     ]
+    if architecture in ("qwen35moe", "qwen35"):
+        num_experts = int(getattr(model_info, "num_experts", 1) or 1)
+        if num_experts > 1:
+            records.extend(
+                [
+                    uint32(prefix + "expert_count", num_experts),
+                    uint32(
+                        prefix + "expert_used_count",
+                        int(getattr(model_info, "num_experts_per_tok", 1) or 1),
+                    ),
+                    uint32(
+                        prefix + "expert_feed_forward_length",
+                        int(getattr(model_info, "moe_intermediate_size", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "expert_shared_feed_forward_length",
+                        int(
+                            getattr(model_info, "shared_expert_intermediate_size", 0) or 0
+                        ),
+                    ),
+                ]
+            )
+        linear = getattr(model_info, "linear_attention", None) or {}
+        if linear:
+            records.extend(
+                [
+                    uint32(
+                        prefix + "ssm.group_count",
+                        int(linear.get("num_key_heads", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "ssm.time_step_rank",
+                        int(linear.get("num_value_heads", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "ssm.state_size",
+                        int(linear.get("key_head_dim", 0) or 0),
+                    ),
+                    uint32(
+                        prefix + "ssm.conv_kernel",
+                        int(linear.get("conv_kernel_dim", 0) or 0),
+                    ),
+                ]
+            )
+        layer_types = tuple(getattr(model_info, "layer_types", ()) or ())
+        if layer_types:
+            full_indexes = [
+                index
+                for index, value in enumerate(layer_types)
+                if value == "full_attention"
+            ]
+            interval = 0
+            for candidate in range(1, len(layer_types) + 1):
+                if [
+                    index
+                    for index in range(len(layer_types))
+                    if index % candidate == candidate - 1
+                ] == full_indexes:
+                    interval = candidate
+                    break
+            if interval > 0:
+                records.append(uint32(prefix + "full_attention_interval", interval))
+            else:
+                records.append(string_array(prefix + "layer_types", layer_types))
+        mtp_layers = int(getattr(model_info, "mtp_num_hidden_layers", 0) or 0)
+        if mtp_layers > 0:
+            records.append(uint32(prefix + "nextn_predict_layers", mtp_layers))
     if chat_template is not None:
         records.append(string("tokenizer.chat_template", chat_template))
 

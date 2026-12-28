@@ -7,6 +7,7 @@ local GGUF files are read in place and never trigger a network call.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from collections.abc import Callable
@@ -48,6 +49,199 @@ HASH_FILE_NAMES: tuple[str, ...] = (
 
 SOURCE_KINDS = ("hf_repo", "local_hf", "local_gguf")
 
+SOURCE_PREFERENCES = ("auto", "gptq", "autoround", "gguf", "bf16")
+
+# Exact-finetune sources for the pinned M2 target, in the D3 preference order.
+PINNED_FINETUNE = "hesamation/Qwen3.6-35B-A3B-Claude-4.6-Opus-Reasoning-Distilled"
+SOURCE_CANDIDATES: dict[str, dict[str, Any]] = {
+    "gptq": {
+        "repo": "Sociopacific/Qwen3.6-35B-A3B-Claude-4.6-Opus-Reasoning-Distilled-GPTQ-Int4",
+        "file": None,
+        "shards": 6,
+        "bytes": 22_765_455_909,
+        "kind": "gptq",
+        "bits": 4,
+        "group_size": 128,
+        "symmetric": True,
+    },
+    "autoround": {
+        "repo": (
+            "LeaderboardModel1/Qwen3.6-35B-A3B-Claude-4.6-Opus-Reasoning-Distilled-"
+            "AutoRound-W4A16-RTN"
+        ),
+        "file": None,
+        "shards": 5,
+        "bytes": 20_900_000_000,
+        "kind": "auto-round",
+        "bits": 4,
+        "group_size": 128,
+        "symmetric": True,
+    },
+    "gguf": {
+        "repo": "hesamation/Qwen3.6-35B-A3B-Claude-4.6-Opus-Reasoning-Distilled-GGUF",
+        "file": "Qwen3.6-35B-A3B-Claude-4.6-Opus-Reasoning-Distilled-Q4_K_M.gguf",
+        "shards": 1,
+        "bytes": 21_200_000_000,
+        "kind": "gguf",
+        "bits": 4,
+        "group_size": 32,
+        "symmetric": True,
+    },
+    "bf16": {
+        "repo": PINNED_FINETUNE,
+        "file": None,
+        "shards": 0,
+        "bytes": 72_000_000_000,
+        "kind": "bf16",
+        "bits": 16,
+        "group_size": 0,
+        "symmetric": False,
+    },
+}
+SOURCE_PREFERENCE_ORDER = ("gptq", "autoround", "gguf", "bf16")
+
+QUANT_CONFIG_FILENAMES = (
+    "quantize_config.json",
+    "quantization_config.json",
+)
+
+
+def normalize_source_preference(value: str | None) -> str:
+    normalized = str(value or "auto").strip().lower()
+    if normalized not in SOURCE_PREFERENCES:
+        raise SourceResolutionError(
+            f"unsupported source preference {value!r}; expected one of "
+            + ", ".join(SOURCE_PREFERENCES)
+        )
+    return normalized
+
+
+source_preference = normalize_source_preference
+
+
+def _known_finetune_source(source: str) -> bool:
+    if source == PINNED_FINETUNE:
+        return True
+    return any(candidate["repo"] == source for candidate in SOURCE_CANDIDATES.values())
+
+
+def preferred_source(source: str, preference: str | None = "auto") -> dict[str, Any] | None:
+    """Map a known exact-finetune repo onto the preferred source.
+
+    Local paths and unrelated repo ids are returned unchanged by the caller.
+    ``auto`` picks the first supported pre-quantized source; the BF16 checkpoint
+    is only selected with an explicit ``bf16`` preference.
+    """
+
+    resolved = normalize_source_preference(preference)
+    if not _known_finetune_source(source):
+        return None
+    if resolved == "auto":
+        resolved = SOURCE_PREFERENCE_ORDER[0]
+    candidate = dict(SOURCE_CANDIDATES[resolved])
+    return candidate
+
+
+def parse_quantization_config(root: Path | str) -> dict[str, Any] | None:
+    """Parse HF/GPTQ/AutoRound/GGUF quantization metadata, without weights."""
+
+    root = Path(root)
+    config: dict[str, Any] = {}
+    config_path = root / "config.json"
+    if config_path.is_file():
+        try:
+            document = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            document = {}
+        if isinstance(document, dict):
+            nested = document.get("text_config")
+            for candidate in (document, nested):
+                if isinstance(candidate, dict) and isinstance(
+                    candidate.get("quantization_config"), dict
+                ):
+                    config.update(candidate["quantization_config"])
+                    break
+    for name in QUANT_CONFIG_FILENAMES:
+        path = root / name
+        if not path.is_file():
+            continue
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(document, dict):
+            config.update(document)
+            break
+    if not config:
+        return None
+
+    method = config.get("quant_method") or config.get("method")
+    group_size = config.get("group_size")
+    bits = config.get("bits") or config.get("w_bit") or config.get("weight_bits")
+    if method and "auto" in str(method) and "round" in str(method):
+        method = "auto-round"
+    symmetric = config.get("sym")
+    if symmetric is None:
+        symmetric = config.get("symmetric")
+    dynamic = config.get("dynamic")
+    dynamic_patterns: list[str] = []
+    if isinstance(dynamic, dict):
+        dynamic_patterns = sorted(str(key) for key in dynamic)
+    elif isinstance(dynamic, list):
+        dynamic_patterns = [str(key) for key in dynamic]
+    return {
+        "method": str(method) if method else None,
+        "bits": int(bits) if bits is not None else None,
+        "group_size": int(group_size) if group_size is not None else None,
+        "symmetric": bool(symmetric) if symmetric is not None else None,
+        "dynamic_patterns": dynamic_patterns,
+        "checkpoint_format": config.get("checkpoint_format"),
+        "pack_dtype": config.get("pack_dtype"),
+    }
+
+
+SUPPORTED_QUANT_METHODS = ("gptq", "awq", "auto-round", "compressed-tensors", "fp8")
+
+
+def validate_quantization(quantization: dict[str, Any] | None, *, source_id: str) -> None:
+    if not quantization:
+        return
+    method = quantization.get("method")
+    if method is None:
+        return
+    normalized = str(method).strip().lower()
+    if normalized == "auto-round":
+        normalized = "auto-round"
+    if normalized not in SUPPORTED_QUANT_METHODS:
+        raise SourceResolutionError(
+            f"source {source_id} declares quantization method {method!r}, which the "
+            "pinned tpu_mlir==1.31 converter cannot read; select the GPTQ/AutoRound/GGUF "
+            "exact-finetune fallback explicitly instead of letting the tool re-quantize "
+            "a different checkpoint"
+        )
+    if normalized == "awq" and (quantization.get("checkpoint_format") or "gemm") != "gemm":
+        raise SourceResolutionError(
+            f"source {source_id} uses AWQ checkpoint_format "
+            f"{quantization.get('checkpoint_format')!r}; only AWQ gemm is supported"
+        )
+
+
+def mtp_weights_present(root: Path | str) -> bool | None:
+    """Return whether the safetensors index names ``mtp.*`` tensors."""
+
+    root = Path(root)
+    index = root / "model.safetensors.index.json"
+    if not index.is_file():
+        return None
+    try:
+        document = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    weight_map = document.get("weight_map") if isinstance(document, dict) else None
+    if not isinstance(weight_map, dict):
+        return None
+    return any(".mtp." in str(name) or str(name).startswith("mtp.") for name in weight_map)
+
 
 @dataclass
 class ResolvedSource:
@@ -61,6 +255,8 @@ class ResolvedSource:
     files: dict[str, str] = field(default_factory=dict)
     gguf_sha256: str | None = None
     allow_patterns: tuple[str, ...] = ()
+    quantization: dict[str, Any] | None = None
+    mtp_weights_present: bool | None = None
 
     @property
     def is_gguf(self) -> bool:
@@ -73,6 +269,8 @@ class ResolvedSource:
             "revision": self.resolved_revision or self.revision or "local",
             "files": dict(self.files),
             "gguf_sha256": self.gguf_sha256,
+            "quantization": dict(self.quantization) if self.quantization else None,
+            "mtp_weights_present": self.mtp_weights_present,
         }
 
 
@@ -204,6 +402,9 @@ def _make_source(
         files, gguf_sha = _collect_hashes(root, gguf_path)
     else:
         files, gguf_sha = {}, None
+    quantization = parse_quantization_config(root) if gguf_path is None else None
+    if quantization is not None:
+        validate_quantization(quantization, source_id=source_id)
     return ResolvedSource(
         kind=kind,
         id=source_id,
@@ -215,6 +416,10 @@ def _make_source(
         files=files,
         gguf_sha256=gguf_sha,
         allow_patterns=allow_patterns,
+        quantization=quantization,
+        mtp_weights_present=(
+            mtp_weights_present(root) if gguf_path is None and root.is_dir() else None
+        ),
     )
 
 
@@ -316,6 +521,9 @@ def ensure_conversion_files(
         ) from exc
     root = Path(snapshot)
     config_path = root / "config.json"
+    quantization = parse_quantization_config(root)
+    if quantization is not None:
+        validate_quantization(quantization, source_id=resolved.id)
     return ResolvedSource(
         kind=resolved.kind,
         id=resolved.id,
@@ -327,6 +535,10 @@ def ensure_conversion_files(
         files={},
         gguf_sha256=None,
         allow_patterns=CONVERSION_ALLOW_PATTERNS,
+        quantization=quantization or resolved.quantization,
+        mtp_weights_present=(
+            mtp_weights_present(root) if root.is_dir() else resolved.mtp_weights_present
+        ),
     )
 
 

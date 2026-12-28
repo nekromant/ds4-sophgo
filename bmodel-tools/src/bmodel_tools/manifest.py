@@ -17,7 +17,7 @@ from . import TOOL_NAME, __version__
 from .defaults import Policy, quant_recipe
 from .errors import ManifestError
 from .info import ModelInfo, NetPlan
-from .memory import kv_bytes_per_token_per_layer, kv_cache_bytes
+from .memory import kv_bytes_per_token_per_layer, kv_cache_bytes, linear_state_bytes
 
 MANIFEST_VERSION = 1
 BMODEL_FILENAME = "model.bmodel"
@@ -99,6 +99,7 @@ _REQUIRED_KV_KEYS = (
     "total_bytes",
 )
 _REQUIRED_ARTIFACT_KEYS = ("bmodel", "tokenizer_gguf", "config_dir")
+_KNOWN_KV_LAYOUTS = ("per_layer_k_v", "hybrid_full_kv_and_linear_state")
 
 
 def _require_mapping(value: Any, name: str) -> dict[str, Any]:
@@ -203,6 +204,9 @@ def build_manifest(
     extra_source: dict[str, Any] | None = None,
     compile_section: dict[str, Any] | None = None,
     comparison_section: dict[str, Any] | None = None,
+    stages: dict[str, Any] | None = None,
+    reference_section: dict[str, Any] | None = None,
+    mtp_section: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a manifest v1 mapping from resolved metadata and actual nets."""
 
@@ -226,15 +230,50 @@ def build_manifest(
     policy_section = policy.to_dict()
     policy_section["output_dir"] = portable_output_dir(policy.output_dir)
     kv_per_token = kv_bytes_per_token_per_layer(model)
-    manifest = {
-        "manifest_version": MANIFEST_VERSION,
-        "tool": {"name": TOOL_NAME, "version": __version__},
-        "source": source_section,
-        "model": model.to_manifest_dict(),
-        "policy": policy_section,
-        "quant": quant_recipe(policy.quant),
-        "nets": list(nets) if nets is not None else plan.to_manifest_nets(),
-        "kv": {
+    model_section = model.to_manifest_dict()
+    if mtp_section is not None:
+        model_section["mtp"] = dict(mtp_section)
+    quant_section = quant_recipe(
+        policy.quant,
+        group_size=policy.quant_group_size,
+        symmetric=policy.quant_symmetric,
+    )
+    source_quantization = source_section.get("quantization")
+    if isinstance(source_quantization, dict):
+        quant_section["source_method"] = source_quantization.get("method")
+        quant_section["source_bits"] = source_quantization.get("bits")
+        quant_section["source_group_size"] = source_quantization.get("group_size")
+        quant_section["source_symmetric"] = source_quantization.get("symmetric")
+        quant_section["dynamic_patterns"] = list(
+            source_quantization.get("dynamic_patterns") or []
+        )
+        quant_section["mixed_precision"] = bool(
+            source_quantization.get("dynamic_patterns")
+        )
+    full_layers = model.full_attention_layers()
+    linear_layers = model.linear_attention_layers()
+    hybrid = bool(model.layer_types)
+    if hybrid:
+        full_kv = int(len(full_layers)) * int(policy.ctx) * kv_per_token
+        linear_state = linear_state_bytes(model)
+        kv_section: dict[str, Any] = {
+            "layout": "hybrid_full_kv_and_linear_state",
+            "dtype": "bf16",
+            # ``n_layers`` is the number of KV-bearing (full-attention) layers.
+            "n_layers": len(full_layers),
+            "n_kv_heads": model.n_kv_heads,
+            "head_dim": model.head_dim,
+            "ctx": policy.ctx,
+            "bytes_per_token_per_layer": kv_per_token,
+            "total_bytes": full_kv,
+            "full_attention_layers": len(full_layers),
+            "linear_attention_layers": len(linear_layers),
+            "full_kv_bytes": full_kv,
+            "linear_state_bytes": linear_state,
+            "combined_total_bytes": full_kv + linear_state,
+        }
+    else:
+        kv_section = {
             "layout": "per_layer_k_v",
             "dtype": "bf16",
             "n_layers": model.n_layers,
@@ -243,13 +282,26 @@ def build_manifest(
             "ctx": policy.ctx,
             "bytes_per_token_per_layer": kv_per_token,
             "total_bytes": kv_cache_bytes(model, ctx=policy.ctx),
-        },
+        }
+    manifest = {
+        "manifest_version": MANIFEST_VERSION,
+        "tool": {"name": TOOL_NAME, "version": __version__},
+        "source": source_section,
+        "model": model_section,
+        "policy": policy_section,
+        "quant": quant_section,
+        "nets": list(nets) if nets is not None else plan.to_manifest_nets(),
+        "kv": kv_section,
         "artifacts": artifact_section,
     }
     if compile_section is not None:
         manifest["compile"] = compile_section
     if comparison_section is not None:
         manifest["comparison"] = comparison_section
+    if stages is not None:
+        manifest["stages"] = dict(stages)
+    if reference_section is not None:
+        manifest["reference"] = dict(reference_section)
     validate_manifest(manifest)
     return manifest
 
@@ -299,6 +351,69 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
     if not isinstance(model["rope_theta"], (int, float)) or isinstance(model["rope_theta"], bool):
         raise ManifestError("manifest field 'model.rope_theta' must be numeric")
     _require_bool(model["tie_word_embeddings"], "model.tie_word_embeddings")
+    if "moe" in model:
+        moe = _require_mapping(model["moe"], "model.moe")
+        _require_keys(
+            moe,
+            (
+                "num_experts",
+                "num_experts_per_tok",
+                "moe_intermediate_size",
+                "shared_expert_intermediate_size",
+            ),
+            "model.moe",
+        )
+        for key in (
+            "num_experts",
+            "num_experts_per_tok",
+            "moe_intermediate_size",
+            "shared_expert_intermediate_size",
+        ):
+            _require_positive_int(moe[key], f"model.moe.{key}")
+    if "layer_types" in model:
+        layer_types = model["layer_types"]
+        if not isinstance(layer_types, list) or not layer_types:
+            raise ManifestError("manifest field 'model.layer_types' must be a non-empty array")
+        if len(layer_types) != model["n_layers"]:
+            raise ManifestError("model.layer_types length must match model.n_layers")
+        for index, value in enumerate(layer_types):
+            if value not in ("linear_attention", "full_attention"):
+                raise ManifestError(
+                    f"model.layer_types[{index}] has unknown value {value!r}"
+                )
+    if "linear_attention" in model:
+        linear = _require_mapping(model["linear_attention"], "model.linear_attention")
+        _require_keys(
+            linear,
+            (
+                "num_key_heads",
+                "num_value_heads",
+                "key_head_dim",
+                "value_head_dim",
+                "conv_kernel_dim",
+            ),
+            "model.linear_attention",
+        )
+        for key in (
+            "num_key_heads",
+            "num_value_heads",
+            "key_head_dim",
+            "value_head_dim",
+            "conv_kernel_dim",
+        ):
+            _require_positive_int(linear[key], f"model.linear_attention.{key}")
+    if "mtp" in model:
+        mtp = _require_mapping(model["mtp"], "model.mtp")
+        _require_keys(mtp, ("declared", "num_hidden_layers"), "model.mtp")
+        _require_bool(mtp["declared"], "model.mtp.declared")
+        if isinstance(mtp["num_hidden_layers"], bool) or not isinstance(
+            mtp["num_hidden_layers"], int
+        ):
+            raise ManifestError("manifest field 'model.mtp.num_hidden_layers' must be an integer")
+        if mtp["num_hidden_layers"] < 0:
+            raise ManifestError("manifest field 'model.mtp.num_hidden_layers' must be >= 0")
+        if "deferred" in mtp:
+            _require_bool(mtp["deferred"], "model.mtp.deferred")
 
     policy = _require_mapping(manifest["policy"], "policy")
     _require_keys(policy, _REQUIRED_POLICY_KEYS, "policy")
@@ -382,6 +497,8 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
     kv = _require_mapping(manifest["kv"], "kv")
     _require_keys(kv, _REQUIRED_KV_KEYS, "kv")
     _require_string(kv["layout"], "kv.layout")
+    if kv["layout"] not in _KNOWN_KV_LAYOUTS:
+        raise ManifestError(f"manifest field 'kv.layout' has unknown value {kv['layout']!r}")
     _require_string(kv["dtype"], "kv.dtype")
     for key in (
         "n_layers",
@@ -398,7 +515,26 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
             "kv.total_bytes does not match n_layers * ctx * bytes_per_token_per_layer "
             f"({expected_total} != {kv['total_bytes']})"
         )
-    if kv["n_layers"] != model["n_layers"]:
+    if kv["layout"] == "hybrid_full_kv_and_linear_state":
+        for key in ("full_attention_layers", "linear_attention_layers", "linear_state_bytes"):
+            _require_positive_int(kv.get(key), f"kv.{key}")
+        if kv["n_layers"] != kv["full_attention_layers"]:
+            raise ManifestError(
+                "kv.n_layers must be the full-attention layer count for a hybrid layout"
+            )
+        if kv["full_attention_layers"] + kv["linear_attention_layers"] != model["n_layers"]:
+            raise ManifestError(
+                "kv full+linear attention layer counts must sum to model.n_layers"
+            )
+        if kv.get("full_kv_bytes") != kv["total_bytes"]:
+            raise ManifestError("kv.full_kv_bytes must match kv.total_bytes")
+        if "combined_total_bytes" in kv:
+            expected_combined = kv["total_bytes"] + kv["linear_state_bytes"]
+            if kv["combined_total_bytes"] != expected_combined:
+                raise ManifestError(
+                    "kv.combined_total_bytes must be full_kv_bytes + linear_state_bytes"
+                )
+    elif kv["n_layers"] != model["n_layers"]:
         raise ManifestError("kv.n_layers must match model.n_layers")
     if kv["n_kv_heads"] != model["n_kv_heads"]:
         raise ManifestError("kv.n_kv_heads must match model.n_kv_heads")
@@ -432,6 +568,64 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
             _require_string(shard["name"], f"source.weight_shards[{index}].name")
             _require_positive_int(shard["bytes"], f"source.weight_shards[{index}].bytes")
             _validate_hash(shard["sha256"], f"source.weight_shards[{index}].sha256")
+
+    if "quantization" in source and source["quantization"] is not None:
+        quantization = _require_mapping(source["quantization"], "source.quantization")
+        if quantization.get("method") is not None:
+            _require_string(quantization["method"], "source.quantization.method")
+        for key in ("bits", "group_size"):
+            if quantization.get(key) is not None:
+                _require_positive_int(quantization[key], f"source.quantization.{key}")
+        if quantization.get("symmetric") is not None:
+            _require_bool(quantization["symmetric"], "source.quantization.symmetric")
+        patterns = quantization.get("dynamic_patterns")
+        if patterns is not None:
+            if not isinstance(patterns, list):
+                raise ManifestError("source.quantization.dynamic_patterns must be an array")
+            for index, value in enumerate(patterns):
+                _require_string(value, f"source.quantization.dynamic_patterns[{index}]")
+    if "mtp_weights_present" in source and source["mtp_weights_present"] is not None:
+        _require_bool(source["mtp_weights_present"], "source.mtp_weights_present")
+
+    if "stages" in manifest and manifest["stages"] is not None:
+        stages = _require_mapping(manifest["stages"], "stages")
+        for context, entry in stages.items():
+            if not str(context).isdigit():
+                raise ManifestError(f"stages key {context!r} must be a context length")
+            entry = _require_mapping(entry, f"stages.{context}")
+            _require_keys(entry, ("status",), f"stages.{context}")
+            if entry["status"] not in ("complete", "not_attempted", "failed", "running"):
+                raise ManifestError(
+                    f"stages.{context}.status has unknown value {entry['status']!r}"
+                )
+            if entry.get("status") != "complete":
+                _require_string(entry.get("reason"), f"stages.{context}.reason")
+            for key in ("bmodel_bytes",):
+                if entry.get(key) is not None:
+                    _require_positive_int(entry[key], f"stages.{context}.{key}")
+            if entry.get("bmodel_sha256") is not None:
+                _validate_hash(entry["bmodel_sha256"], f"stages.{context}.bmodel_sha256")
+
+    if "reference" in manifest and manifest["reference"] is not None:
+        reference = _require_mapping(manifest["reference"], "reference")
+        for key in ("scope", "target_ctx", "reference_ctx", "capacity_checked"):
+            if key not in reference:
+                raise ManifestError(
+                    f"manifest section 'reference' is missing required field {key!r}"
+                )
+        if reference["scope"] not in ("exact", "architecture", "none"):
+            raise ManifestError(
+                f"manifest field 'reference.scope' has unknown value {reference['scope']!r}"
+            )
+        _require_bool(reference["capacity_checked"], "reference.capacity_checked")
+        _require_positive_int(reference["target_ctx"], "reference.target_ctx")
+        _require_positive_int(reference["reference_ctx"], "reference.reference_ctx")
+        if reference.get("path") is not None:
+            _require_string(reference["path"], "reference.path")
+        if reference.get("sha256") is not None:
+            _validate_hash(reference["sha256"], "reference.sha256")
+        if reference.get("base_model") is not None:
+            _require_bool(reference["base_model"], "reference.base_model")
 
     if "compile" in manifest and manifest["compile"] is not None:
         compile_section = _require_mapping(manifest["compile"], "compile")

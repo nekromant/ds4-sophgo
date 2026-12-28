@@ -86,24 +86,18 @@ def _quant_flags(net: str, recipe: DeployRecipe) -> list[str]:
         return ["--quantize", "bf16", "--quant_input", "--quant_output"]
     if net == LM_HEAD:
         return ["--quantize", "bf16", "--quant_input"]
-    if net.startswith("block_cache_"):
-        return [
-            "--quantize",
-            profile.quant,
-            "--q_group_size",
-            "64",
-            "--quant_input",
-            "--quant_output",
-        ]
     if net.startswith("block_"):
-        return [
+        flags = [
             "--quantize",
             profile.quant,
             "--q_group_size",
-            "64",
+            str(profile.quant_group_size),
             "--quant_input",
             "--quant_output",
         ]
+        if profile.quant_symmetric:
+            flags.append("--q_symmetric")
+        return flags
     if net in (GREEDY_HEAD, SAMPLE_HEAD):
         return []
     raise CompileError(f"no quant recipe for net {net!r}")
@@ -119,10 +113,14 @@ def _validation_flags(net: str, recipe: DeployRecipe) -> list[str]:
 
 def _conditional_flags(net: str, recipe: DeployRecipe) -> list[str]:
     flags: list[str] = []
-    if net.startswith("block_") and recipe.dynamic:
+    # Upstream compile_block/compile_block_kv pass dynamic; compile_block_cache
+    # does not.  Keep that distinction and never add --dynamic to cache nets.
+    if (net.startswith("block_") and not net.startswith("block_cache_")) and recipe.dynamic:
         flags.append("--dynamic")
     if net.startswith("block_") and recipe.disable_layer_group:
         flags.append("--disable_layer_group")
+    if recipe.is_linear_cache(net):
+        flags.extend(["--same_addr", "0:0,1:1"])
     if net == SAMPLE_HEAD:
         flags.append("--dynamic")
     return flags
@@ -166,7 +164,12 @@ def build_deploy_task(
         cwd=layer_dir,
         log_path=log_dir / f"{net}.log",
         with_size=with_size,
-        metadata={"addr_mode": addr_mode},
+        metadata={
+            "addr_mode": addr_mode,
+            "layer_type": recipe.layer_type(int(net.rsplit("_", 1)[-1]))
+            if net.startswith("block_") and net.rsplit("_", 1)[-1].isdigit()
+            else None,
+        },
     )
 
 
@@ -206,9 +209,7 @@ def build_layer_tasks(
     workers: int,
 ) -> list[DeployTask]:
     del workers  # callers bound the runner; this builder only emits the layer nets
-    nets = [f"block_{layer}", f"block_cache_{layer}"]
-    if recipe.profile.history_kv:
-        nets.append(f"block_kv_{layer}")
+    nets = recipe.layer_nets(layer)
     return [
         build_deploy_task(
             model_deploy,

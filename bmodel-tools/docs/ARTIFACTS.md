@@ -257,3 +257,79 @@ follow-up proposal.
 A final license and redistribution policy for the tool, the manifest, and
 generated artifacts is undecided.  The compact tokenizer artifact does not grant
 rights to redistribute model weights.
+
+## Qwen3.6 additions (M2)
+
+A completed Qwen3.6 stage writes the same artifact set as M1 (`model.bmodel`,
+`tokenizer.gguf`, `manifest.json`, `config/`, `state.json`, `comparison.json`)
+in its own directory.  A multi-stage run uses `ctx_8192/`, `ctx_32768/`,
+`ctx_262144/` under the base `--out` directory and writes a top-level
+`matrix.json`.
+
+The compact tokenizer for `qwen3_5_moe` uses
+`general.architecture=qwen35moe`, prefix `qwen35moe.`, tokenizer pre `qwen2`,
+the tokenizer arrays, the chat template (from `tokenizer_config.json`,
+`chat_template.jinja`, or `chat_template.json`), and shape/MoE/linear/MTP
+metadata.  It remains metadata-only with `n_tensors=0` and is never a weight
+source.  The current ds4 inspect path is expected to reject `qwen35moe`; the
+exact result is recorded, `ds4_metadata_mode_required=true` is set, and
+`config/` (including quantization configs and the chat template) is the
+fallback.
+
+Manifest v1 gains validated optional sections:
+
+```text
+model.moe: {num_experts, num_experts_per_tok, moe_intermediate_size,
+            shared_expert_intermediate_size}
+model.layer_types: ["linear_attention", ...]
+model.linear_attention: {num_key_heads, num_value_heads, key_head_dim,
+                         value_head_dim, conv_kernel_dim}
+model.mtp: {declared, num_hidden_layers, weights_present, deferred, reason}
+quant: {bits, group_size, symmetric, source_method, source_bits,
+        source_group_size, source_symmetric, dynamic_patterns, mixed_precision}
+kv: {layout: "hybrid_full_kv_and_linear_state", full_attention_layers,
+     linear_attention_layers, full_kv_bytes, linear_state_bytes,
+     combined_total_bytes, ...}
+stages: {"8192": {status, bmodel_bytes, bmodel_sha256, inspection, structural,
+                  reference_scope, reason}, ...}
+reference: {path, sha256, bytes, scope, target_ctx, reference_ctx,
+            capacity_checked, base_model, url}
+```
+
+`comparison.json` adds `capacity_checked`, `reference_scope`, `target_ctx`,
+`reference_ctx`, `layer_types`, `reference_only`, `moe`, and
+`numeric.kld_status`/`kld_reason`.  The structural gate stays the hard gate; a
+missing reference is `skipped`; a cross-context reference is architecture-scoped
+and never claims exact parity.  `stages` records `complete`, `not_attempted`, or
+`failed` with the measured reason; a stage without artifacts and an inspection
+is never marked complete.
+
+The hybrid combine mode is recorded in `compile.combine_mode`:
+`two_level_incremental` (default), `two_level` (single multi-input call),
+`one_shot` (M1-style per-net combine), or `one_shot_fallback` (the acceptance
+probe rejected a combined input).  Incremental folding consumes each per-layer
+bmodel after folding it into the accumulator; `state.json` still records every
+per-net hash/size so the manifest net entries retain their hashes.
+
+### Recovered M2 8K artifact
+
+The complete 8K stage was produced with the existing per-layer artifacts after
+the stock final fold OOM-killed at a 7.92 GB accumulator.  The final artifact is
+`model.bmodel` in the stage directory:
+
+| Field | Value |
+|---|---|
+| Size | 21,653,549,056 bytes |
+| SHA-256 | `sha256:67bb0428aad5bb430680c2859d013fe7ef1df7a58ba503bf3f8439a5fd7a6d38` |
+| Nets | 93 (2 top, `lm_head`, 40 `block`, 40 `block_cache`, 10 `block_kv`) |
+| Combine | balanced tree of `model_tool --combine` under the file-backed allocator shim |
+| Inspection | `model_tool --info`/`--print`; plan self-check pass |
+
+`manifest.json` records `compile.combine_mode=two_level_tree`,
+`combine_strategy` (requested/resolved/estimate), `shim_used`,
+`combine_method`, the combine elapsed/peak RSS, the 93 net entries, the six
+verified source-shard hashes, and `stages.8192.status=complete`.  The source
+weight shards were deleted after hashing (`source_deleted_after_layers=true`);
+32K/256K are `not_attempted` with reasons.  `comparison.json` is
+`structural=skipped`, `reference_scope=none`, numeric/KLD `skipped`, plus a
+separate `plan_self_check=pass` for the plan/artifact signature check.

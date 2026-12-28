@@ -88,6 +88,12 @@ class CompileError(BmodelToolsError):
     exit_code = EXIT_COMPILE
 
 
+class CombineError(CompileError):
+    """A bounded-memory or stock final-combine step failed."""
+
+    exit_code = EXIT_COMPILE
+
+
 class ComparisonError(BmodelToolsError):
     """Structural comparison failed or numeric proof was required but absent."""
 
